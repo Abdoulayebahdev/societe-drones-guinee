@@ -1,0 +1,14 @@
+# Dossiers de compilation (CMake)
+build/
+cmake-build-*/
+
+# Executables et fichiers objets generes
+*.exe
+*.o
+*.obj
+*.a
+*.dll
+
+# Fichiers d'editeur
+.vscode/
+*.swp
