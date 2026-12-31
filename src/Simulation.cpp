@@ -387,10 +387,27 @@ void Simulation::basculerReseau()
     journaliser(reseau.estDisponible() ? "RESEAU RETABLI." : "RESEAU EN PANNE : plus aucun message ne passe.");
 }
 
+// -----------------------------------------------------------------------------
+// Recherche d'itineraire (TD8, exercice 2)
+// -----------------------------------------------------------------------------
+std::optional<std::vector<Case>> Simulation::chercherChemin(Case depart, Case arrivee,
+                                                            const std::vector<Case>& aEviter) const
+{
+    return carte.rechercher(algorithme, depart, arrivee, aEviter).chemin;
+}
+
+void Simulation::basculerAlgorithme()
+{
+    algorithme = algorithme == Algorithme::BFS ? Algorithme::AEtoile : Algorithme::BFS;
+    journaliser(algorithme == Algorithme::AEtoile
+                    ? "Itineraires calcules avec A* (heuristique de Manhattan)."
+                    : "Itineraires calcules avec BFS (parcours en largeur).");
+}
+
 void Simulation::lancerRetour(AgentDrone& agent, const std::string& raison)
 {
     Drone& drone = agent.getDrone();
-    const auto chemin = carte.cheminBFS(drone.getCase(), agent.getBase());
+    const auto chemin = chercherChemin(drone.getCase(), agent.getBase());
     const std::vector<Case> trajet = chemin ? *chemin : std::vector<Case>{};
     if (drone.commencerRetour(trajet))
     {
@@ -424,7 +441,7 @@ void Simulation::gererAttente(std::size_t indice, float deltaTemps)
                                                     : destinationMission(agent);
         if (!destination)
             break;
-        const auto detour = carte.cheminBFS(drone.getCase(), *destination, occupees);
+        const auto detour = chercherChemin(drone.getCase(), *destination, occupees);
         if (detour && !detour->empty())
         {
             drone.definirChemin(*detour);
@@ -574,7 +591,7 @@ void Simulation::repartirTaches()
         {
             if (!tacheAFaire(tache) || droneEnLAir(tache.zone, agent))
                 continue;
-            const auto trajet = carte.cheminBFS(agent->getDrone().getCase(), tache.zone);
+            const auto trajet = chercherChemin(agent->getDrone().getCase(), tache.zone);
             if (!trajet)
                 continue;
             // Aller + travail sur place + retour a la base.
@@ -662,7 +679,7 @@ void Simulation::gererMission(AgentDrone& agent, float deltaTemps)
         const Case relais = carte.getPointRelais();
         if (drone.getCase() != relais && drone.getChemin().empty())
         {
-            const auto chemin = carte.cheminBFS(drone.getCase(), relais);
+            const auto chemin = chercherChemin(drone.getCase(), relais);
             if (chemin)
                 drone.definirChemin(*chemin);
         }
@@ -675,7 +692,7 @@ void Simulation::gererMission(AgentDrone& agent, float deltaTemps)
         // Chemin perdu en route (ex. apres une attente) : on le recalcule.
         if (drone.getChemin().empty())
         {
-            const auto chemin = carte.cheminBFS(drone.getCase(), *agent.getZoneCible());
+            const auto chemin = chercherChemin(drone.getCase(), *agent.getZoneCible());
             if (chemin)
                 drone.definirChemin(*chemin);
             else

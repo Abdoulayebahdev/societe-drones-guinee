@@ -985,6 +985,87 @@ void testBaseCoordonne()
              "Alpha connait sa mission");
 }
 
+// -----------------------------------------------------------------------------
+// TD8, exercice 2 : BFS et A*
+// -----------------------------------------------------------------------------
+bool cheminValide(const Carte& carte, Case depart, Case arrivee, const std::vector<Case>& chemin)
+{
+    Case precedente = depart;
+    for (const Case& c : chemin)
+    {
+        if (!carte.estAccessible(c) || std::abs(c.x - precedente.x) + std::abs(c.y - precedente.y) != 1)
+            return false;
+        precedente = c;
+    }
+    return chemin.empty() ? depart == arrivee : chemin.back() == arrivee;
+}
+
+void testAEtoileContreBFS()
+{
+    std::cout << "- TD8 : A* compare au BFS\n";
+    Carte carte;
+
+    // Tous les couples (case accessible, case accessible) de la carte.
+    std::vector<Case> cases;
+    for (int y = 0; y < Carte::HAUTEUR; ++y)
+        for (int x = 0; x < Carte::LARGEUR; ++x)
+            if (carte.estAccessible({x, y}))
+                cases.push_back({x, y});
+
+    bool memeLongueur = true;
+    bool valides = true;
+    bool jamaisPlus = true;
+    long exploreesBFS = 0;
+    long exploreesAEtoile = 0;
+    for (const Case& a : cases)
+        for (const Case& b : cases)
+        {
+            const ResultatRecherche bfs = carte.rechercherBFS(a, b);
+            const ResultatRecherche etoile = carte.rechercherAEtoile(a, b);
+            if (bfs.chemin.has_value() != etoile.chemin.has_value())
+            {
+                memeLongueur = false;
+                continue;
+            }
+            if (!bfs.chemin)
+                continue;
+            memeLongueur = memeLongueur && bfs.chemin->size() == etoile.chemin->size();
+            valides = valides && cheminValide(carte, a, b, *etoile.chemin);
+            jamaisPlus = jamaisPlus && etoile.casesExplorees <= bfs.casesExplorees;
+            exploreesBFS += bfs.casesExplorees;
+            exploreesAEtoile += etoile.casesExplorees;
+        }
+    std::cout << "    cases explorees au total : BFS " << exploreesBFS << ", A* " << exploreesAEtoile << '\n';
+    VERIFIER(valides, "A* donne des chemins valides (cases voisines et accessibles)");
+    VERIFIER(memeLongueur, "A* trouve toujours un chemin aussi court que le BFS");
+    VERIFIER(jamaisPlus, "A* n'explore jamais plus de cases que le BFS");
+    VERIFIER(2 * exploreesAEtoile < exploreesBFS, "A* explore au moins deux fois moins de cases");
+
+    // Exemple : de la base d'Alpha a la zone agricole du coin nord-est.
+    const ResultatRecherche bfs = carte.rechercherBFS({0, 9}, {3, 0});
+    const ResultatRecherche etoile = carte.rechercherAEtoile({0, 9}, {3, 0});
+    std::cout << "    (0, 9) -> (3, 0) : " << etoile.chemin->size() << " cases, explorees BFS "
+              << bfs.casesExplorees << " / A* " << etoile.casesExplorees << '\n';
+
+    VERIFIER(!carte.rechercherAEtoile({0, 9}, {7, 0}).chemin, "A* : zone interdite inaccessible");
+    VERIFIER(!carte.rechercherAEtoile({0, 0}, {5, 5}, {{1, 0}, {0, 1}}).chemin,
+             "A* respecte les cases a eviter");
+
+    // La simulation utilise l'algorithme choisi (touche A).
+    Simulation sim;
+    Continuite c;
+    sim.basculerAlgorithme();
+    VERIFIER(sim.getAlgorithme() == Algorithme::AEtoile, "touche A : passage a A*");
+    decollerEtStabiliser(sim, c);
+    VERIFIER(sim.lancerMission(), "mission lancee avec A*");
+    const auto zone = sim.getZoneCible();
+    avancerSimulation(sim, 30.0f);
+    VERIFIER(zone && !sim.getHistorique().empty() && sim.getHistorique().front().zone == *zone,
+             "avec A*, le drone atteint sa zone et l'observe");
+    sim.basculerAlgorithme();
+    VERIFIER(sim.getAlgorithme() == Algorithme::BFS, "touche A : retour au BFS");
+}
+
 } // namespace
 
 int main()
@@ -1016,6 +1097,7 @@ int main()
     testEquipeSpecialisee();
     testReorganisation();
     testBaseCoordonne();
+    testAEtoileContreBFS();
 
     std::cout << "\nResultat : " << nbReussites << " reussite(s), "
               << nbEchecs << " echec(s)\n";

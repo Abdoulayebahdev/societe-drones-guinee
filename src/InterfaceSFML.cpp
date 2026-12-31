@@ -456,6 +456,7 @@ void InterfaceSFML::traiterTouche(sf::Keyboard::Key touche)
     case Key::N: simulation.basculerReseau(); break;
     case Key::E: simulation.demanderStatut(); break;
     case Key::J: simulation.lancerScenarioEquipe(); break;
+    case Key::A: simulation.basculerAlgorithme(); break;
     case Key::Tab: simulation.selectionnerSuivant(); break;
     case Key::Num1: case Key::Numpad1: simulation.selectionner(0); break;
     case Key::Num2: case Key::Numpad2: simulation.selectionner(1); break;
@@ -1304,6 +1305,27 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
     // --- Vue laterale (V1) --------------------------------------------------
     dessinerVueLaterale(cible, {{X_PANNEAU, 320.0f}, {LARGEUR_PANNEAU, 172.0f}});
 
+    // --- TD8 : BFS et A* compares sur le trajet en cours --------------------
+    {
+        const bool aEtoile = simulation.getAlgorithme() == Algorithme::AEtoile;
+        std::string texte = "Itinéraire : " + nomAlgorithme(simulation.getAlgorithme());
+        if (!drone.getChemin().empty())
+        {
+            const Carte& carte = simulation.getCarte();
+            const Case depart = drone.getCase();
+            const Case arrivee = drone.getChemin().back();
+            const ResultatRecherche bfs = carte.rechercherBFS(depart, arrivee);
+            const ResultatRecherche etoile = carte.rechercherAEtoile(depart, arrivee);
+            if (bfs.chemin && etoile.chemin)
+                texte += formater(" · %.0f cases · explorées : A* %.0f / BFS %.0f",
+                                  static_cast<double>(etoile.chemin->size()),
+                                  etoile.casesExplorees, bfs.casesExplorees);
+        }
+        const float largeur = sf::Text(policeGras, utf8(texte), 13).getLocalBounds().size.x;
+        ecrire(cible, texte, {X_PANNEAU + LARGEUR_PANNEAU - largeur - 14.0f, 326.0f}, 13,
+               aEtoile ? sf::Color(120, 210, 240) : TEXTE_SECONDAIRE, true);
+    }
+
     // --- Journal ------------------------------------------------------------
     dessinerCarteFond(cible, {{X_PANNEAU, 500.0f}, {LARGEUR_PANNEAU, 116.0f}});
     ecrire(cible, "Journal", {x, 504.0f}, 14, TEXTE_SECONDAIRE, true);
@@ -1334,7 +1356,7 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
            {x, 630.0f}, 13, TEXTE_SECONDAIRE);
     ecrire(cible, "TAB / 1-4 choisir   Flèches déplacer   M mission   J équipe   R retour   C recharger",
            {x, 652.0f}, 13, TEXTE_SECONDAIRE);
-    ecrire(cible, "F défaut   T récupération   K capteur   N panne réseau   E demander statut   ÉCHAP quitter",
+    ecrire(cible, "F défaut   T récup.   K capteur   N panne réseau   E statut   A BFS / A*   ÉCHAP quitter",
            {x, 674.0f}, 13, TEXTE_SECONDAIRE);
 }
 

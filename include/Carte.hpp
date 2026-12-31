@@ -22,6 +22,22 @@ enum class TypeCase
     Interdite
 };
 
+// TD8, exercice 2 : deux algorithmes de recherche du meilleur itineraire.
+enum class Algorithme
+{
+    BFS,      // parcours en largeur : explore dans toutes les directions
+    AEtoile   // A* : explore d'abord vers l'arrivee (heuristique de Manhattan)
+};
+
+std::string nomAlgorithme(Algorithme algorithme);
+
+// Resultat d'une recherche : le chemin (s'il existe) et le travail fourni.
+struct ResultatRecherche
+{
+    std::optional<std::vector<Case>> chemin;
+    int casesExplorees = 0;   // cases sorties de la file et examinees
+};
+
 class Carte
 {
 public:
@@ -52,6 +68,16 @@ public:
     // inclut l'arrivee. std::nullopt si l'arrivee est inaccessible.
     std::optional<std::vector<Case>> cheminBFS(Case depart, Case arrivee,
                                                const std::vector<Case>& aEviter = {}) const;
+
+    // TD8 : memes regles, avec le nombre de cases explorees pour comparer.
+    // A* trouve un chemin de meme longueur que le BFS (heuristique admissible)
+    // mais explore en general beaucoup moins de cases.
+    ResultatRecherche rechercherBFS(Case depart, Case arrivee,
+                                    const std::vector<Case>& aEviter = {}) const;
+    ResultatRecherche rechercherAEtoile(Case depart, Case arrivee,
+                                        const std::vector<Case>& aEviter = {}) const;
+    ResultatRecherche rechercher(Algorithme algorithme, Case depart, Case arrivee,
+                                 const std::vector<Case>& aEviter = {}) const;
 
     // Nombre de cases du plus court chemin, -1 si inaccessible.
     int distance(Case depart, Case arrivee) const;

@@ -122,6 +122,10 @@ public:
     const std::vector<Realisation>& getHistorique() const { return historique; }
     std::string getCoordinateur() const;   // identifiant : "D004" ou "BASE"
 
+    // --- Recherche d'itineraire (TD8, exercice 2) ---------------------------
+    void basculerAlgorithme();   // BFS <-> A* (touche A)
+    Algorithme getAlgorithme() const { return algorithme; }
+
     // --- Consultation (drone selectionne) -----------------------------------
     const Drone& getDrone() const { return actif().getDrone(); }
     const CentraleCapteurs& getCapteurs() const { return actif().getCapteurs(); }
@@ -152,6 +156,10 @@ private:
 
     float coutTrajet(int nombreCases) const;
     float besoinRetourDepuis(const AgentDrone& agent, Case depart) const;
+    // Itineraire calcule avec l'algorithme choisi (BFS ou A*).
+    std::optional<std::vector<Case>> chercherChemin(Case depart, Case arrivee,
+                                                    const std::vector<Case>& aEviter = {}) const;
+
     // TD7 : taches et appel d'offres
     Tache* trouverTache(int identifiant);
     bool tacheAFaire(const Tache& tache) const;   // pas recente, pas attribuee
@@ -185,6 +193,7 @@ private:
     };
 
     Carte carte;
+    Algorithme algorithme = Algorithme::BFS;
     Reseau reseau;
     float derniereBalise = -PERIODE_BALISE;
     int rapportsRecus = 0;
