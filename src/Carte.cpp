@@ -17,16 +17,24 @@ Carte::Carte()
           ".....AA.O.",
           "..XX......",
           "......O...",
-          ".......AA.",
-          "B......AA.",   // y = 9 (sud)
-      }},
-      base{0, 9}
+          "BB.....AA.",
+          "BB.....AA.",   // y = 9 (sud)
+      }}
 {
-    // La base est lue dans la grille (symbole B).
-    for (int y = 0; y < HAUTEUR; ++y)
+    // Les plateformes sont lues dans la grille (symbole B), du sud vers le
+    // nord puis d'ouest en est : (0,9), (1,9), (0,8), (1,8).
+    // La premiere est la base principale (celle d'Alpha).
+    for (int y = HAUTEUR - 1; y >= 0; --y)
         for (int x = 0; x < LARGEUR; ++x)
             if (lignes[y][x] == 'B')
-                base = {x, y};
+                bases.push_back({x, y});
+
+    // TD7 : points de releve repartis sur toute la parcelle (cartographie).
+    pointsCartographie = {{1, 1}, {5, 1}, {9, 1}, {3, 4}, {9, 7}, {4, 8}};
+    // TD7 : cases libres collees a un obstacle ou a une zone interdite.
+    zonesDifficiles = {{6, 1}, {9, 4}, {0, 4}, {2, 7}, {5, 7}};
+    // Poste du coordinateur, au centre de la parcelle.
+    pointRelais = {5, 6};
 }
 
 bool Carte::estDansLimites(Case c) const
@@ -63,7 +71,12 @@ bool Carte::peutAtterrir(Case c) const
 
 Case Carte::getBase() const
 {
-    return base;
+    return bases.empty() ? Case{0, 0} : bases.front();
+}
+
+bool Carte::estBase(Case c) const
+{
+    return std::find(bases.begin(), bases.end(), c) != bases.end();
 }
 
 std::vector<Case> Carte::getZonesAgricoles() const
@@ -76,8 +89,13 @@ std::vector<Case> Carte::getZonesAgricoles() const
     return zones;
 }
 
-std::optional<std::vector<Case>> Carte::cheminBFS(Case depart, Case arrivee) const
+std::optional<std::vector<Case>> Carte::cheminBFS(Case depart, Case arrivee,
+                                                  const std::vector<Case>& aEviter) const
 {
+    auto estEvitee = [&aEviter](Case c) {
+        return std::find(aEviter.begin(), aEviter.end(), c) != aEviter.end();
+    };
+
     if (!estAccessible(arrivee) || !estDansLimites(depart))
         return std::nullopt;
     if (depart == arrivee)
@@ -106,7 +124,8 @@ std::optional<std::vector<Case>> Carte::cheminBFS(Case depart, Case arrivee) con
         for (Direction d : directions)
         {
             const Case voisine = caseVoisine(courante, d);
-            if (estAccessible(voisine) && precedent[voisine.y][voisine.x].x < 0)
+            if (estAccessible(voisine) && !estEvitee(voisine)
+                && precedent[voisine.y][voisine.x].x < 0)
             {
                 precedent[voisine.y][voisine.x] = courante;
                 file.push(voisine);
@@ -138,13 +157,20 @@ char Carte::getSymbole(Case c) const
 
 void Carte::afficherConsole(Case positionDrone) const
 {
+    afficherConsole(std::vector<Case>{positionDrone});
+}
+
+void Carte::afficherConsole(const std::vector<Case>& positionsDrones) const
+{
     std::cout << "\n--- CARTE VIRTUELLE (10 x 10) ---\n";
     for (int y = 0; y < HAUTEUR; ++y)
     {
         for (int x = 0; x < LARGEUR; ++x)
         {
             const Case c{x, y};
-            std::cout << (c == positionDrone ? 'D' : getSymbole(c)) << ' ';
+            const bool drone = std::find(positionsDrones.begin(), positionsDrones.end(), c)
+                               != positionsDrones.end();
+            std::cout << (drone ? 'D' : getSymbole(c)) << ' ';
         }
         std::cout << '\n';
     }

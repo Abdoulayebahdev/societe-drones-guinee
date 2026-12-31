@@ -9,6 +9,7 @@
 // =============================================================================
 #include <SFML/Graphics.hpp>
 
+#include <array>
 #include <string>
 
 #include "Simulation.hpp"
@@ -39,7 +40,10 @@ private:
     bool preparerFondCarte();
     void dessinerEntete(sf::RenderTarget& cible);
     void dessinerElementsCarte(sf::RenderTarget& cible);
-    void dessinerDroneSurCarte(sf::RenderTarget& cible);
+    void dessinerDroneSurCarte(sf::RenderTarget& cible, std::size_t indice);
+    void dessinerEtiquette(sf::RenderTarget& cible, std::size_t indice);
+    void dessinerMessages(sf::RenderTarget& cible);
+    void dessinerBandeauDrones(sf::RenderTarget& cible);
     void dessinerPanneau(sf::RenderTarget& cible);
     void dessinerVueLaterale(sf::RenderTarget& cible, sf::FloatRect zone);
 
@@ -47,7 +51,7 @@ private:
                 unsigned taille, sf::Color couleur, bool gras = false,
                 bool centre = false) const;
 
-    sf::Color couleurVoyant() const;
+    sf::Color couleurVoyant(const Drone& drone) const;
 
     Simulation& simulation;
     sf::Font police;
@@ -56,10 +60,12 @@ private:
     bool fondPret = false;
     sf::RenderTexture fondCarte;
 
-    // Etat purement visuel (animation des helices, changement d'etat).
+    // Etat purement visuel (animation des helices de chaque drone,
+    // changement d'etat du drone selectionne).
     float temps = 0.0f;
-    float angleHelices = 0.0f;
-    float vitesseHelices = 0.0f;
+    std::array<float, Simulation::NOMBRE_DRONES> angleHelices{};
+    std::array<float, Simulation::NOMBRE_DRONES> vitesseHelices{};
+    std::size_t selectionAffichee = 0;
     EtatDrone etatAffiche = EtatDrone::Eteint;
     float instantChangementEtat = -10.0f;
 };

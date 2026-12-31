@@ -144,10 +144,45 @@ bool Drone::ajouterEtape(Case destination)
 
 bool Drone::definirChemin(const std::vector<Case>& nouveauChemin)
 {
-    if (etat != EtatDrone::EnMission)
+    // En mission (trajet vers une zone) ou en retour (detour autour d'un autre drone).
+    if (etat != EtatDrone::EnMission && etat != EtatDrone::Retour)
         return false;
     chemin.assign(nouveauChemin.begin(), nouveauChemin.end());
     return true;
+}
+
+void Drone::viderChemin()
+{
+    chemin.clear();   // le segment en cours, lui, se termine normalement
+}
+
+// -----------------------------------------------------------------------------
+// Plusieurs drones : cases occupees et cases bloquees (evitement des collisions)
+// -----------------------------------------------------------------------------
+std::vector<Case> Drone::getCasesOccupees() const
+{
+    // Pendant un segment, le drone occupe encore sa case de depart ET deja sa
+    // case d'arrivee (reservee).
+    std::vector<Case> cases{getCase()};
+    if (enSegment)
+        cases.push_back(caseDepart);
+    return cases;
+}
+
+void Drone::definirCasesBloquees(std::vector<Case> cases)
+{
+    casesBloquees = std::move(cases);
+}
+
+bool Drone::estBloquee(Case c) const
+{
+    return std::find(casesBloquees.begin(), casesBloquees.end(), c) != casesBloquees.end();
+}
+
+bool Drone::estEnAttente() const
+{
+    // Un trajet est prevu mais la case suivante est occupee par un autre drone.
+    return !enSegment && !chemin.empty() && estEtatDeVol(etat) && estBloquee(chemin.front());
 }
 
 bool Drone::simulerDefaut()
@@ -207,6 +242,7 @@ void Drone::mettreAJour(float deltaTemps)
     mettreAJourTranslation(deltaTemps);
     mettreAJourRotation(deltaTemps);
     mettreAJourEnergie(deltaTemps);
+    mettreAJourTemperature(deltaTemps);
     mettreAJourTransitions();
 }
 
@@ -242,7 +278,8 @@ void Drone::mettreAJourAltitude(float dt)
 
 bool Drone::peutCommencerSegment() const
 {
-    return estEtatDeVol(etat) && altitude >= ALTITUDE_SECURITE - 0.5f;
+    return estEtatDeVol(etat) && altitude >= ALTITUDE_SECURITE - 0.5f
+           && !estBloquee(chemin.front());
 }
 
 void Drone::commencerSegment(float progressionInitiale)
@@ -273,6 +310,9 @@ float Drone::distanceAvantVirage(bool& continueApres) const
 
     for (const Case& c : chemin)
     {
+        // Case occupee par un autre drone : il faudra s'arreter avant.
+        if (estBloquee(c))
+            break;
         if (c.x - precedente.x == dx && c.y - precedente.y == dy)
         {
             distanceRestante += 1.0f;
@@ -364,6 +404,26 @@ void Drone::mettreAJourEnergie(float dt)
     default:
         break;
     }
+}
+
+// Temperature des moteurs (TD5) : elle tend progressivement vers une valeur
+// qui depend de l'effort demande (vol, vitesse, montee), puis redescend vers
+// la temperature ambiante quand les moteurs s'arretent.
+void Drone::mettreAJourTemperature(float dt)
+{
+    float cible = TEMPERATURE_AMBIANTE;
+    if (altitude > 0.0f)
+    {
+        cible += ECHAUFFEMENT_VOL + ECHAUFFEMENT_VITESSE * (vitesse / VITESSE_MAX);
+        if (vitesseVerticale > 0.0f)
+            cible += ECHAUFFEMENT_MONTEE * (vitesseVerticale / VITESSE_VERTICALE_MAX);
+    }
+    else if (etat == EtatDrone::Preparation)
+    {
+        cible += ECHAUFFEMENT_RALENTI;   // moteurs armes au ralenti
+    }
+    const float facteur = std::min(1.0f, dt / CONSTANTE_THERMIQUE);
+    temperatureMoteurs += (cible - temperatureMoteurs) * facteur;
 }
 
 void Drone::mettreAJourTransitions()

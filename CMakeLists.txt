@@ -3,7 +3,8 @@
 #  Simulation d'un drone agricole (C++17 / SFML 3.1)
 #
 #  Cibles :
-#    - DroneCore   : bibliotheque de la logique (Drone, Carte, Simulation).
+#    - DroneCore   : bibliotheque de la logique (Drone, Carte, Simulation,
+#                    capteurs du TD5).
 #                    Elle n'utilise PAS SFML : on peut la tester seule.
 #    - ProjetDrone : application graphique (DroneCore + InterfaceSFML).
 #    - TestsDrone  : tests en console de la logique (DroneCore seule).
@@ -46,6 +47,13 @@ add_library(DroneCore STATIC
     src/Drone.cpp
     src/Carte.cpp
     src/Simulation.cpp
+    src/AgentDrone.cpp
+    src/Message.cpp
+    src/Reseau.cpp
+    src/CapteurBatterie.cpp
+    src/CapteurTemperature.cpp
+    src/CentraleCapteurs.cpp
+    src/Tache.cpp
 )
 target_include_directories(DroneCore PUBLIC include)
 activer_avertissements(DroneCore)

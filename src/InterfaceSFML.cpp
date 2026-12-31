@@ -10,6 +10,8 @@
 #include <iostream>
 #include <vector>
 
+#include "CapteurTemperature.hpp"
+
 namespace
 {
 // --- Mise en page --------------------------------------------------------------
@@ -68,6 +70,14 @@ sf::Color couleurEtat(EtatDrone etat)
     return sf::Color::White;
 }
 
+// Couleur d'identification de chaque drone (Alpha garde le bleu de la V1).
+sf::Color couleurIdentite(std::size_t indice)
+{
+    const sf::Color couleurs[] = {sf::Color(35, 155, 230), sf::Color(230, 90, 170),
+                                  sf::Color(235, 170, 40), sf::Color(150, 100, 240)};
+    return couleurs[indice % 4];
+}
+
 std::string libelleEtat(EtatDrone etat)
 {
     switch (etat)
@@ -90,6 +100,19 @@ std::string pointCardinal(float cap)
     const char* noms[] = {"N", "NE", "E", "SE", "S", "SO", "O", "NO"};
     const int indice = static_cast<int>(std::floor((cap + 22.5f) / 45.0f)) % 8;
     return noms[indice];
+}
+
+// Tache decrite avec ses accents, pour l'ecran (TD7).
+std::string libelleTache(const Tache& tache)
+{
+    const std::string lieu = "(" + std::to_string(tache.zone.x) + ", " + std::to_string(tache.zone.y) + ")";
+    switch (tache.type)
+    {
+    case TypeTache::Observation:  return "Observation de la zone " + lieu;
+    case TypeTache::Cartographie: return "Cartographie du point " + lieu;
+    case TypeTache::Verification: return "Vérification de la zone difficile " + lieu;
+    }
+    return lieu;
 }
 
 std::string formater(const char* format, double a, double b = 0.0, double c = 0.0)
@@ -168,8 +191,10 @@ void dessinerSilhouette(sf::RenderTarget& cible, const sf::RenderStates& etats, 
     cible.draw(corps, etats);
 }
 
+// "identite" : couleur du contour du corps et du chevron (une par drone).
 void dessinerQuadricoptere(sf::RenderTarget& cible, const sf::RenderStates& etats,
-                           float angleHelices, float vitesseHelices, sf::Color voyant)
+                           float angleHelices, float vitesseHelices, sf::Color voyant,
+                           sf::Color identite = sf::Color(35, 155, 230))
 {
     // V1 : deux bras en diagonale.
     sf::RectangleShape bras({145.0f, 11.0f});
@@ -222,7 +247,7 @@ void dessinerQuadricoptere(sf::RenderTarget& cible, const sf::RenderStates& etat
     corps.setOrigin({25.0f, 25.0f});
     corps.setFillColor(sf::Color(225, 235, 245));
     corps.setOutlineThickness(3.0f);
-    corps.setOutlineColor(sf::Color(35, 155, 230));
+    corps.setOutlineColor(identite);
     cible.draw(corps, etats);
 
     // Amelioration : chevron de cap sur le corps.
@@ -230,7 +255,7 @@ void dessinerQuadricoptere(sf::RenderTarget& cible, const sf::RenderStates& etat
     chevron.setPoint(0, {0.0f, -19.0f});
     chevron.setPoint(1, {8.0f, -9.0f});
     chevron.setPoint(2, {-8.0f, -9.0f});
-    chevron.setFillColor(sf::Color(35, 155, 230));
+    chevron.setFillColor(identite);
     cible.draw(chevron, etats);
 
     // V1 : voyant central, colore selon l'etat.
@@ -297,8 +322,12 @@ void trait(sf::RenderTarget& cible, sf::Vector2f a, sf::Vector2f b, float epaiss
 //  Construction
 // =============================================================================
 InterfaceSFML::InterfaceSFML(Simulation& sim)
-    : simulation(sim), etatAffiche(sim.getDrone().getEtat())
+    : simulation(sim), selectionAffichee(sim.getIndiceSelection()), etatAffiche(sim.getDrone().getEtat())
 {
+    // Helices decalees d'un drone a l'autre (elles ne tournent pas en phase).
+    for (std::size_t i = 0; i < angleHelices.size(); ++i)
+        angleHelices[i] = 23.0f * static_cast<float>(i);
+
     for (const char* chemin : {"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf",
                                "C:/Windows/Fonts/calibri.ttf"})
     {
@@ -372,25 +401,31 @@ void InterfaceSFML::avancer(float deltaTemps)
     simulation.mettreAJour(deltaTemps);
     temps += deltaTemps;
 
-    // Les helices accelerent / ralentissent progressivement selon l'etat.
-    const Drone& drone = simulation.getDrone();
-    float vitesseCible = 0.0f;
-    switch (drone.getEtat())
+    // Les helices de chaque drone accelerent / ralentissent selon son etat.
+    for (std::size_t i = 0; i < simulation.getNombreAgents() && i < vitesseHelices.size(); ++i)
     {
-    case EtatDrone::Preparation:  vitesseCible = 0.3f; break;
-    case EtatDrone::EnVol:
-    case EtatDrone::EnMission:
-    case EtatDrone::Retour:       vitesseCible = 1.0f; break;
-    case EtatDrone::Atterrissage: vitesseCible = drone.getAltitude() > 0.05f ? 0.85f : 0.0f; break;
-    case EtatDrone::Defaut:       vitesseCible = drone.getAltitude() > 0.0f ? 0.45f : 0.0f; break;
-    default:                      vitesseCible = 0.0f; break;
+        const Drone& drone = simulation.getAgent(i).getDrone();
+        float vitesseCible = 0.0f;
+        switch (drone.getEtat())
+        {
+        case EtatDrone::Preparation:  vitesseCible = 0.3f; break;
+        case EtatDrone::EnVol:
+        case EtatDrone::EnMission:
+        case EtatDrone::Retour:       vitesseCible = 1.0f; break;
+        case EtatDrone::Atterrissage: vitesseCible = drone.getAltitude() > 0.05f ? 0.85f : 0.0f; break;
+        case EtatDrone::Defaut:       vitesseCible = drone.getAltitude() > 0.0f ? 0.45f : 0.0f; break;
+        default:                      vitesseCible = 0.0f; break;
+        }
+        vitesseHelices[i] += (vitesseCible - vitesseHelices[i]) * std::min(1.0f, deltaTemps * 2.2f);
+        angleHelices[i] = std::fmod(angleHelices[i] + vitesseHelices[i] * 1440.0f * deltaTemps, 360.0f);
     }
-    vitesseHelices += (vitesseCible - vitesseHelices) * std::min(1.0f, deltaTemps * 2.2f);
-    angleHelices = std::fmod(angleHelices + vitesseHelices * 1440.0f * deltaTemps, 360.0f);
 
-    if (drone.getEtat() != etatAffiche)
+    // Badge d'etat : flash a chaque changement d'etat ou de drone selectionne.
+    const EtatDrone etat = simulation.getDrone().getEtat();
+    if (etat != etatAffiche || simulation.getIndiceSelection() != selectionAffichee)
     {
-        etatAffiche = drone.getEtat();
+        etatAffiche = etat;
+        selectionAffichee = simulation.getIndiceSelection();
         instantChangementEtat = temps;
     }
 }
@@ -417,6 +452,15 @@ void InterfaceSFML::traiterTouche(sf::Keyboard::Key touche)
     case Key::C: simulation.recharger(); break;
     case Key::F: simulation.simulerDefaut(); break;
     case Key::T: simulation.recupererDrone(); break;
+    case Key::K: simulation.basculerPanneCapteur(CapteurTemperature::NOM); break;
+    case Key::N: simulation.basculerReseau(); break;
+    case Key::E: simulation.demanderStatut(); break;
+    case Key::J: simulation.lancerScenarioEquipe(); break;
+    case Key::Tab: simulation.selectionnerSuivant(); break;
+    case Key::Num1: case Key::Numpad1: simulation.selectionner(0); break;
+    case Key::Num2: case Key::Numpad2: simulation.selectionner(1); break;
+    case Key::Num3: case Key::Numpad3: simulation.selectionner(2); break;
+    case Key::Num4: case Key::Numpad4: simulation.selectionner(3); break;
     case Key::Up:    simulation.deplacer(Direction::Nord); break;
     case Key::Down:  simulation.deplacer(Direction::Sud); break;
     case Key::Right: simulation.deplacer(Direction::Est); break;
@@ -468,9 +512,8 @@ void InterfaceSFML::ecrire(sf::RenderTarget& cible, const std::string& texte,
     cible.draw(t);
 }
 
-sf::Color InterfaceSFML::couleurVoyant() const
+sf::Color InterfaceSFML::couleurVoyant(const Drone& drone) const
 {
-    const Drone& drone = simulation.getDrone();
     const sf::Color base = couleurEtat(drone.getEtat());
     switch (drone.getEtat())
     {
@@ -496,7 +539,21 @@ void InterfaceSFML::dessiner(sf::RenderTarget& cible)
     cible.draw(carte);
 
     dessinerElementsCarte(cible);
-    dessinerDroneSurCarte(cible);
+
+    // Les drones sont dessines du plus bas au plus haut : un drone en vol
+    // passe visuellement au-dessus d'un drone pose sur sa plateforme.
+    std::vector<std::size_t> ordre;
+    for (std::size_t i = 0; i < simulation.getNombreAgents(); ++i)
+        ordre.push_back(i);
+    std::stable_sort(ordre.begin(), ordre.end(), [this](std::size_t a, std::size_t b) {
+        return simulation.getAgent(a).getDrone().getAltitude()
+               < simulation.getAgent(b).getDrone().getAltitude();
+    });
+    for (std::size_t i : ordre)
+        dessinerDroneSurCarte(cible, i);
+    dessinerMessages(cible);
+    for (std::size_t i : ordre)
+        dessinerEtiquette(cible, i);
 
     // Bandeau : la touche T est une recuperation LOGICIELLE (pas un vol).
     const float depuisRecuperation = simulation.getTemps() - simulation.getInstantRecuperation();
@@ -513,7 +570,7 @@ void InterfaceSFML::dessiner(sf::RenderTarget& cible)
         cible.draw(bandeau);
         ecrire(cible, "RÉCUPÉRATION LOGICIELLE", centre + sf::Vector2f(0.0f, -9.0f), 20,
                avecAlpha(sf::Color::White, alpha), true, true);
-        ecrire(cible, "Drone replacé sur la base par le logiciel · état ÉTEINT",
+        ecrire(cible, "Drone replacé sur sa plateforme par le logiciel · état ÉTEINT",
                centre + sf::Vector2f(0.0f, 14.0f), 13, avecAlpha(sf::Color(190, 210, 255), alpha), false, true);
     }
 
@@ -651,7 +708,7 @@ bool InterfaceSFML::preparerFondCarte()
 void InterfaceSFML::dessinerEntete(sf::RenderTarget& cible)
 {
     ecrire(cible, "SIMULATION DE DRONE AGRICOLE", {24.0f, 14.0f}, 22, TEXTE_PRINCIPAL, true);
-    ecrire(cible, "V2 · TD1 à TD3", {24.0f, 42.0f}, 13, TEXTE_SECONDAIRE);
+    ecrire(cible, "V2 · 4 drones", {24.0f, 42.0f}, 13, TEXTE_SECONDAIRE);
 
     // Legende des cases.
     struct Element { sf::Color couleur; const char* nom; };
@@ -673,80 +730,288 @@ void InterfaceSFML::dessinerEntete(sf::RenderTarget& cible)
     const int secondes = static_cast<int>(simulation.getTemps());
     char horloge[32];
     std::snprintf(horloge, sizeof(horloge), "Temps  %02d:%02d", secondes / 60, secondes % 60);
-    ecrire(cible, horloge, {X_PANNEAU + LARGEUR_PANNEAU - 110.0f, 22.0f}, 15, TEXTE_SECONDAIRE);
+    ecrire(cible, horloge, {ORIGINE_CARTE.x + 10.0f * TAILLE_CASE - 92.0f, 42.0f}, 13, TEXTE_SECONDAIRE);
+
+    // Indicateur du reseau (TD6) : etat et compteurs.
+    const Reseau& reseau = simulation.getReseau();
+    const bool ok = reseau.estDisponible();
+    const sf::Vector2f p{432.0f, 13.0f};
+    sf::CircleShape voyant(5.0f);
+    voyant.setOrigin({5.0f, 5.0f});
+    voyant.setPosition(p + sf::Vector2f(5.0f, 9.0f));
+    voyant.setFillColor(ok ? sf::Color(70, 200, 110)
+                           : (std::sin(temps * 8.0f) > 0.0f ? sf::Color(235, 70, 70) : sf::Color(90, 40, 40)));
+    cible.draw(voyant);
+    ecrire(cible, ok ? "RÉSEAU OK" : "RÉSEAU EN PANNE", p + sf::Vector2f(16.0f, 0.0f), 13,
+           ok ? TEXTE_PRINCIPAL : sf::Color(240, 110, 100), true);
+    ecrire(cible,
+           std::to_string(reseau.getNombreLivres()) + " reçus · " + std::to_string(reseau.getNombrePerdus())
+               + " perdus · " + std::to_string(simulation.getRapportsRecus()) + " rapports",
+           p + sf::Vector2f(16.0f, 17.0f), 11, TEXTE_SECONDAIRE);
+}
+
+// Messages en route sur la carte : un point voyage de l'emetteur au
+// destinataire. Couleur selon le type ; un message perdu s'eteint en rouge.
+void InterfaceSFML::dessinerMessages(sf::RenderTarget& cible)
+{
+    const Reseau& reseau = simulation.getReseau();
+    const float maintenant = simulation.getTemps();
+    for (const Transmission& t : reseau.getTransmissions())
+    {
+        if (t.statut == Transmission::Statut::Livree)
+            continue;
+        const sf::Vector2f a = versEcran(reseau.getPosition(t.message.emetteur));
+        const sf::Vector2f b = versEcran(reseau.getPosition(t.cible));
+        const float fin = t.statut == Transmission::Statut::EnCours ? maintenant : t.instantFin;
+        const float progression = borner((fin - t.depart) / Reseau::LATENCE, 0.0f, 1.0f);
+        const sf::Vector2f position = a + (b - a) * progression;
+
+        if (t.statut != Transmission::Statut::EnCours)
+        {
+            // Perdu ou rejete : anneau rouge qui grandit et s'efface.
+            const float age = borner((maintenant - t.instantFin) / Reseau::DUREE_TRACE, 0.0f, 1.0f);
+            const float rayon = 4.0f + 10.0f * age;
+            sf::CircleShape anneau(rayon);
+            anneau.setOrigin({rayon, rayon});
+            anneau.setPosition(position);
+            anneau.setFillColor(sf::Color::Transparent);
+            anneau.setOutlineThickness(2.0f);
+            anneau.setOutlineColor(avecAlpha(sf::Color(240, 70, 70), 1.0f - age));
+            cible.draw(anneau);
+            continue;
+        }
+
+        sf::Color couleur;
+        float rayon = 4.0f;
+        switch (t.message.type)
+        {
+        case TypeMessage::Presence:    couleur = sf::Color(170, 210, 255, 110); rayon = 2.2f; break;
+        case TypeMessage::Information: couleur = sf::Color(110, 230, 140); rayon = 3.5f; break;
+        case TypeMessage::Alerte:      couleur = sf::Color(255, 150, 50); rayon = 5.0f; break;
+        case TypeMessage::Demande:
+        case TypeMessage::Reponse:     couleur = sf::Color(90, 220, 255); rayon = 4.5f; break;
+        }
+        // Petite trainee derriere le point.
+        trait(cible, a + (b - a) * std::max(0.0f, progression - 0.12f), position, rayon * 0.8f,
+              avecAlpha(couleur, couleur.a / 255.0f * 0.35f));
+        sf::CircleShape point(rayon);
+        point.setOrigin({rayon, rayon});
+        point.setPosition(position);
+        point.setFillColor(couleur);
+        cible.draw(point);
+    }
+}
+
+// Bandeau des quatre drones (en haut du panneau) : nom, etat, batterie.
+// Le drone selectionne (commande au clavier) est encadre de sa couleur.
+void InterfaceSFML::dessinerBandeauDrones(sf::RenderTarget& cible)
+{
+    const float largeur = 136.0f;
+    const float ecart = (LARGEUR_PANNEAU - 4.0f * largeur) / 3.0f;
+    for (std::size_t i = 0; i < simulation.getNombreAgents(); ++i)
+    {
+        const AgentDrone& agent = simulation.getAgent(i);
+        const Drone& drone = agent.getDrone();
+        const bool choisi = i == simulation.getIndiceSelection();
+        const sf::Color identite = couleurIdentite(i);
+        const sf::Vector2f coin{X_PANNEAU + i * (largeur + ecart), 6.0f};
+
+        sf::RectangleShape fond({largeur, 52.0f});
+        fond.setPosition(coin);
+        fond.setFillColor(choisi ? melanger(FOND_CARTE_PANNEAU, identite, 0.22f) : FOND_CARTE_PANNEAU);
+        fond.setOutlineThickness(choisi ? 2.0f : 1.0f);
+        fond.setOutlineColor(choisi ? identite : BORDURE_PANNEAU);
+        cible.draw(fond);
+
+        sf::RectangleShape bande({5.0f, 52.0f});
+        bande.setPosition(coin);
+        bande.setFillColor(identite);
+        cible.draw(bande);
+
+        ecrire(cible, std::to_string(i + 1) + "  " + agent.getNom(), coin + sf::Vector2f(12.0f, 3.0f), 15,
+               TEXTE_PRINCIPAL, true);
+        const bool enPanne = !agent.getCapteurs().getCapteursDefaillants().empty();
+        const bool sansLiaison = simulation.connexionPerdue(i);
+        const std::string libelle = enPanne ? "CAPTEUR !" : (sansLiaison ? "LIAISON PERDUE" : libelleEtat(drone.getEtat()));
+        ecrire(cible, libelle, coin + sf::Vector2f(12.0f, 22.0f), 11,
+               (enPanne || sansLiaison) ? sf::Color(240, 110, 100) : couleurEtat(drone.getEtat()), true);
+
+        // Mini-jauge de batterie.
+        const float batterie = drone.getBatterie();
+        sf::RectangleShape jauge({84.0f, 6.0f});
+        jauge.setPosition(coin + sf::Vector2f(12.0f, 41.0f));
+        jauge.setFillColor(sf::Color(55, 62, 74));
+        cible.draw(jauge);
+        jauge.setSize({84.0f * batterie / 100.0f, 6.0f});
+        jauge.setFillColor(batterie > 50.0f ? sf::Color(70, 190, 110)
+                                            : (batterie > 25.0f ? sf::Color(230, 170, 60) : sf::Color(220, 65, 65)));
+        cible.draw(jauge);
+        ecrire(cible, formater("%.0f %%", batterie), coin + sf::Vector2f(100.0f, 35.0f), 11, TEXTE_SECONDAIRE);
+    }
 }
 
 void InterfaceSFML::dessinerElementsCarte(sf::RenderTarget& cible)
 {
-    const Drone& drone = simulation.getDrone();
-
-    // Feux de la base : clignotent pendant le retour et l'atterrissage.
-    const EtatDrone etat = drone.getEtat();
-    if (etat == EtatDrone::Retour || etat == EtatDrone::Atterrissage)
+    for (std::size_t i = 0; i < simulation.getNombreAgents(); ++i)
     {
-        const sf::Vector2f base = versEcran(simulation.getCarte().getBase());
-        const float alpha = 0.5f + 0.5f * std::sin(temps * 8.0f);
-        sf::CircleShape feu(4.0f);
-        feu.setOrigin({4.0f, 4.0f});
-        feu.setFillColor(avecAlpha(sf::Color(255, 220, 90), alpha));
-        for (sf::Vector2f d : {sf::Vector2f(-26, -26), sf::Vector2f(26, -26),
-                               sf::Vector2f(-26, 26), sf::Vector2f(26, 26)})
+        const AgentDrone& agent = simulation.getAgent(i);
+        const sf::Vector2f base = versEcran(agent.getBase());
+
+        // Repere de couleur : chaque plateforme appartient a un drone.
+        sf::RectangleShape marque({TAILLE_CASE - 10.0f, 4.0f});
+        marque.setPosition(base + sf::Vector2f(-(TAILLE_CASE - 10.0f) / 2.0f, TAILLE_CASE / 2.0f - 7.0f));
+        marque.setFillColor(avecAlpha(couleurIdentite(i), 0.9f));
+        cible.draw(marque);
+
+        // Feux de la plateforme : clignotent pendant le retour et l'atterrissage.
+        const EtatDrone etat = agent.getDrone().getEtat();
+        if (etat == EtatDrone::Retour || etat == EtatDrone::Atterrissage)
         {
-            feu.setPosition(base + d);
-            cible.draw(feu);
+            const float alpha = 0.5f + 0.5f * std::sin(temps * 8.0f);
+            sf::CircleShape feu(4.0f);
+            feu.setOrigin({4.0f, 4.0f});
+            feu.setFillColor(avecAlpha(sf::Color(255, 220, 90), alpha));
+            for (sf::Vector2f d : {sf::Vector2f(-26, -26), sf::Vector2f(26, -26),
+                                   sf::Vector2f(-26, 26), sf::Vector2f(26, 26)})
+            {
+                feu.setPosition(base + d);
+                cible.draw(feu);
+            }
         }
     }
 
-    // Zones deja observees : coche verte ou alerte orange.
-    for (const Observation& obs : simulation.getObservations())
+    // TD7 : lieux des taches de cartographie (cible bleue) et de verification
+    // (triangle jaune). Le repere palit tant que la tache est a jour.
+    for (const Tache& tache : simulation.getTaches())
     {
-        const sf::Vector2f c = versEcran(obs.zone);
-        sf::CircleShape pastille(13.0f);
-        pastille.setOrigin({13.0f, 13.0f});
-        pastille.setPosition(c + sf::Vector2f(17.0f, -17.0f));
-        pastille.setFillColor(obs.anomalie ? sf::Color(235, 120, 40) : sf::Color(40, 150, 80));
-        pastille.setOutlineThickness(2.0f);
-        pastille.setOutlineColor(sf::Color(245, 250, 245));
-        cible.draw(pastille);
-        const sf::Vector2f p = pastille.getPosition();
-        if (obs.anomalie)
+        if (tache.type == TypeTache::Observation)
+            continue;   // les zones A ont deja leur pastille d'observation
+        const bool aJour = tache.derniereRealisation >= 0.0f
+                           && simulation.getTemps() - tache.derniereRealisation < Simulation::DELAI_REOBSERVATION;
+        const float opacite = aJour ? 0.35f : 0.95f;
+        const sf::Vector2f c = versEcran(tache.zone);
+        if (tache.type == TypeTache::Cartographie)
         {
-            trait(cible, p + sf::Vector2f(0, -7), p + sf::Vector2f(0, 2), 3.0f, sf::Color::White);
-            trait(cible, p + sf::Vector2f(0, 5), p + sf::Vector2f(0, 7.5f), 3.0f, sf::Color::White);
+            const sf::Color bleu = avecAlpha(sf::Color(70, 150, 235), opacite);
+            sf::CircleShape cible1(11.0f);
+            cible1.setOrigin({11.0f, 11.0f});
+            cible1.setPosition(c);
+            cible1.setFillColor(avecAlpha(sf::Color(20, 40, 70), 0.35f * opacite));
+            cible1.setOutlineThickness(2.5f);
+            cible1.setOutlineColor(bleu);
+            cible.draw(cible1);
+            trait(cible, c + sf::Vector2f(-16, 0), c + sf::Vector2f(16, 0), 2.0f, bleu);
+            trait(cible, c + sf::Vector2f(0, -16), c + sf::Vector2f(0, 16), 2.0f, bleu);
         }
         else
         {
-            trait(cible, p + sf::Vector2f(-6, 0), p + sf::Vector2f(-2, 5), 3.0f, sf::Color::White);
-            trait(cible, p + sf::Vector2f(-2, 5), p + sf::Vector2f(6, -5), 3.0f, sf::Color::White);
+            const sf::Color jaune = avecAlpha(sf::Color(240, 200, 60), opacite);
+            sf::ConvexShape triangle(3);
+            triangle.setPoint(0, c + sf::Vector2f(0.0f, -14.0f));
+            triangle.setPoint(1, c + sf::Vector2f(13.0f, 10.0f));
+            triangle.setPoint(2, c + sf::Vector2f(-13.0f, 10.0f));
+            triangle.setFillColor(avecAlpha(sf::Color(60, 50, 10), 0.4f * opacite));
+            triangle.setOutlineThickness(2.5f);
+            triangle.setOutlineColor(jaune);
+            cible.draw(triangle);
+            trait(cible, c + sf::Vector2f(0, -6), c + sf::Vector2f(0, 2), 2.5f, jaune);
+            trait(cible, c + sf::Vector2f(0, 4.5f), c + sf::Vector2f(0, 7), 2.5f, jaune);
         }
     }
 
-    // Zone visee par la mission : cadre pulse.
-    if (const auto zone = simulation.getZoneCible())
+    // Point relais du coordinateur : ondes radio a la couleur de Delta.
     {
-        const float pulsation = 0.5f + 0.5f * std::sin(temps * 6.0f);
-        sf::RectangleShape cadre({TAILLE_CASE - 8.0f, TAILLE_CASE - 8.0f});
-        cadre.setOrigin({(TAILLE_CASE - 8.0f) / 2.0f, (TAILLE_CASE - 8.0f) / 2.0f});
-        cadre.setPosition(versEcran(*zone));
-        cadre.setFillColor(sf::Color::Transparent);
-        cadre.setOutlineThickness(3.0f);
-        cadre.setOutlineColor(avecAlpha(sf::Color(255, 225, 90), 0.45f + 0.5f * pulsation));
-        cible.draw(cadre);
+        const sf::Vector2f c = versEcran(simulation.getCarte().getPointRelais());
+        const sf::Color violet = couleurIdentite(3);
+        for (int onde = 0; onde < 3; ++onde)
+        {
+            const float phase = std::fmod(temps * 0.8f + onde / 3.0f, 1.0f);
+            const float rayon = 8.0f + 20.0f * phase;
+            sf::CircleShape cercle(rayon);
+            cercle.setOrigin({rayon, rayon});
+            cercle.setPosition(c);
+            cercle.setFillColor(sf::Color::Transparent);
+            cercle.setOutlineThickness(2.0f);
+            cercle.setOutlineColor(avecAlpha(violet, 0.6f * (1.0f - phase)));
+            cible.draw(cercle);
+        }
+        sf::CircleShape centre(4.0f);
+        centre.setOrigin({4.0f, 4.0f});
+        centre.setPosition(c);
+        centre.setFillColor(violet);
+        cible.draw(centre);
     }
 
-    // Trajet prevu : pointilles depuis la position actuelle.
-    std::vector<sf::Vector2f> points;
-    points.push_back(versEcran(drone.getPositionAffichee()));
-    if (drone.estEnSegment())
-        points.push_back(versEcran(drone.getCase()));
-    for (const Case& c : drone.getChemin())
-        points.push_back(versEcran(c));
-
-    if (points.size() >= 2)
+    // Derniere observation de chaque zone : coche verte ou alerte orange.
+    // Surveillance continue : la pastille s'estompe avec le temps et disparait
+    // quand la zone redevient a surveiller.
+    std::array<const Observation*, Carte::LARGEUR * Carte::HAUTEUR> derniere{};
+    for (const Observation& obs : simulation.getObservations())
+        derniere[obs.zone.y * Carte::LARGEUR + obs.zone.x] = &obs;
+    for (const Observation* obs : derniere)
     {
-        const sf::Color couleur = avecAlpha(couleurEtat(etat), 0.85f);
-        sf::CircleShape point(2.8f);
-        point.setOrigin({2.8f, 2.8f});
+        if (!obs)
+            continue;
+        const float age = simulation.getTemps() - obs->instant;
+        if (age >= Simulation::DELAI_REOBSERVATION)
+            continue;
+        const float opacite = 1.0f - 0.65f * age / Simulation::DELAI_REOBSERVATION;
+        const sf::Vector2f c = versEcran(obs->zone);
+        sf::CircleShape pastille(13.0f);
+        pastille.setOrigin({13.0f, 13.0f});
+        pastille.setPosition(c + sf::Vector2f(17.0f, -17.0f));
+        pastille.setFillColor(avecAlpha(obs->anomalie ? sf::Color(235, 120, 40) : sf::Color(40, 150, 80), opacite));
+        pastille.setOutlineThickness(2.0f);
+        pastille.setOutlineColor(avecAlpha(sf::Color(245, 250, 245), opacite));
+        cible.draw(pastille);
+        const sf::Vector2f p = pastille.getPosition();
+        const sf::Color blanc = avecAlpha(sf::Color::White, opacite);
+        if (obs->anomalie)
+        {
+            trait(cible, p + sf::Vector2f(0, -7), p + sf::Vector2f(0, 2), 3.0f, blanc);
+            trait(cible, p + sf::Vector2f(0, 5), p + sf::Vector2f(0, 7.5f), 3.0f, blanc);
+        }
+        else
+        {
+            trait(cible, p + sf::Vector2f(-6, 0), p + sf::Vector2f(-2, 5), 3.0f, blanc);
+            trait(cible, p + sf::Vector2f(-2, 5), p + sf::Vector2f(6, -5), 3.0f, blanc);
+        }
+    }
+
+    for (std::size_t indice = 0; indice < simulation.getNombreAgents(); ++indice)
+    {
+        const AgentDrone& agent = simulation.getAgent(indice);
+        const Drone& drone = agent.getDrone();
+        const bool choisi = indice == simulation.getIndiceSelection();
+        const sf::Color identite = couleurIdentite(indice);
+
+        // Zone attribuee a cet agent : cadre pulse a sa couleur.
+        if (const auto zone = agent.getZoneCible())
+        {
+            const float pulsation = 0.5f + 0.5f * std::sin(temps * 6.0f + indice);
+            sf::RectangleShape cadre({TAILLE_CASE - 8.0f, TAILLE_CASE - 8.0f});
+            cadre.setOrigin({(TAILLE_CASE - 8.0f) / 2.0f, (TAILLE_CASE - 8.0f) / 2.0f});
+            cadre.setPosition(versEcran(*zone));
+            cadre.setFillColor(sf::Color::Transparent);
+            cadre.setOutlineThickness(3.0f);
+            cadre.setOutlineColor(avecAlpha(melanger(identite, sf::Color::White, 0.25f),
+                                            0.45f + 0.5f * pulsation));
+            cible.draw(cadre);
+        }
+
+        // Trajet prevu : pointilles depuis la position actuelle.
+        std::vector<sf::Vector2f> points;
+        points.push_back(versEcran(drone.getPositionAffichee()));
+        if (drone.estEnSegment())
+            points.push_back(versEcran(drone.getCase()));
+        for (const Case& c : drone.getChemin())
+            points.push_back(versEcran(c));
+
+        if (points.size() < 2)
+            continue;
+        const sf::Color couleur = avecAlpha(melanger(identite, sf::Color::White, 0.2f), choisi ? 0.9f : 0.55f);
+        sf::CircleShape point(choisi ? 2.8f : 2.2f);
+        point.setOrigin({point.getRadius(), point.getRadius()});
         point.setFillColor(couleur);
         for (std::size_t i = 0; i + 1 < points.size(); ++i)
         {
@@ -771,9 +1036,13 @@ void InterfaceSFML::dessinerElementsCarte(sf::RenderTarget& cible)
     }
 }
 
-void InterfaceSFML::dessinerDroneSurCarte(sf::RenderTarget& cible)
+void InterfaceSFML::dessinerDroneSurCarte(sf::RenderTarget& cible, std::size_t indice)
 {
-    const Drone& drone = simulation.getDrone();
+    const AgentDrone& agent = simulation.getAgent(indice);
+    const Drone& drone = agent.getDrone();
+    const bool choisi = indice == simulation.getIndiceSelection();
+    const sf::Color identite = couleurIdentite(indice);
+    const float helices = vitesseHelices[indice];
     const sf::Vector2f position = versEcran(drone.getPositionAffichee());
     const float altitude = drone.getAltitude();
     const float hauteur = borner(altitude / Drone::ALTITUDE_SECURITE, 0.0f, 1.3f);
@@ -781,10 +1050,23 @@ void InterfaceSFML::dessinerDroneSurCarte(sf::RenderTarget& cible)
     // Plus le drone monte, plus il parait grand (il se rapproche de la camera).
     const float echelle = 0.36f + 0.12f * hauteur;
 
-    // Souffle des helices sur le sol au decollage et a l'atterrissage.
-    if (altitude > 0.05f && altitude < 8.0f && vitesseHelices > 0.15f)
+    // Drone selectionne : cercle a sa couleur, qui respire doucement.
+    if (choisi)
     {
-        const float intensite = (1.0f - altitude / 8.0f) * vitesseHelices;
+        const float rayon = 40.0f + 8.0f * hauteur + 2.0f * std::sin(temps * 4.0f);
+        sf::CircleShape anneau(rayon);
+        anneau.setOrigin({rayon, rayon});
+        anneau.setPosition(position);
+        anneau.setFillColor(avecAlpha(identite, 0.10f));
+        anneau.setOutlineThickness(2.5f);
+        anneau.setOutlineColor(avecAlpha(identite, 0.85f));
+        cible.draw(anneau);
+    }
+
+    // Souffle des helices sur le sol au decollage et a l'atterrissage.
+    if (altitude > 0.05f && altitude < 8.0f && helices > 0.15f)
+    {
+        const float intensite = (1.0f - altitude / 8.0f) * helices;
         for (int i = 0; i < 3; ++i)
         {
             const float phase = std::fmod(temps * 1.6f + i / 3.0f, 1.0f);
@@ -812,11 +1094,11 @@ void InterfaceSFML::dessinerDroneSurCarte(sf::RenderTarget& cible)
     transformDrone.translate(position)
         .rotate(sf::degrees(drone.getCap()))
         .scale({echelle, echelle});
-    dessinerQuadricoptere(cible, sf::RenderStates(transformDrone), angleHelices, vitesseHelices,
-                          couleurVoyant());
+    dessinerQuadricoptere(cible, sf::RenderStates(transformDrone), angleHelices[indice], helices,
+                          couleurVoyant(drone), identite);
 
     // Observation en cours : anneau de progression autour du drone.
-    const float progression = simulation.getProgressionObservation();
+    const float progression = agent.getProgressionObservation();
     if (progression >= 0.0f)
     {
         const int total = 32;
@@ -833,15 +1115,56 @@ void InterfaceSFML::dessinerDroneSurCarte(sf::RenderTarget& cible)
     }
 }
 
+// Etiquette du nom au-dessus du drone. Dessinee apres TOUS les drones, pour
+// qu'un drone voisin ne la masque jamais.
+void InterfaceSFML::dessinerEtiquette(sf::RenderTarget& cible, std::size_t indice)
+{
+    const Drone& drone = simulation.getAgent(indice).getDrone();
+    const bool choisi = indice == simulation.getIndiceSelection();
+    const sf::Color identite = couleurIdentite(indice);
+    const float hauteur = borner(drone.getAltitude() / Drone::ALTITUDE_SECURITE, 0.0f, 1.3f);
+    const sf::Vector2f centre = versEcran(drone.getPositionAffichee());
+    sf::Vector2f etiquette = centre + sf::Vector2f(0.0f, -30.0f - 14.0f * hauteur);
+    // Pres du bord haut de la carte : l'etiquette passe sous le drone.
+    if (etiquette.y < ORIGINE_CARTE.y + 9.0f)
+        etiquette = centre + sf::Vector2f(0.0f, 30.0f + 14.0f * hauteur);
+
+    sf::Text texte(policeGras, utf8(drone.getNom()), 11);
+    const sf::FloatRect bornes = texte.getLocalBounds();
+    sf::RectangleShape fond({bornes.size.x + 10.0f, 15.0f});
+    fond.setOrigin({fond.getSize().x / 2.0f, 7.5f});
+    fond.setPosition(etiquette);
+    fond.setFillColor(avecAlpha(melanger(sf::Color(15, 25, 35), identite, choisi ? 0.55f : 0.3f), 0.85f));
+    fond.setOutlineThickness(1.0f);
+    fond.setOutlineColor(identite);
+    cible.draw(fond);
+    texte.setOrigin({bornes.position.x + bornes.size.x / 2.0f, bornes.position.y + bornes.size.y / 2.0f});
+    texte.setPosition(etiquette);
+    texte.setFillColor(sf::Color::White);
+    cible.draw(texte);
+}
+
 void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
 {
-    const Drone& drone = simulation.getDrone();
+    const std::size_t indice = simulation.getIndiceSelection();
+    const AgentDrone& agent = simulation.getAgent(indice);
+    const Drone& drone = agent.getDrone();
     const EtatDrone etat = drone.getEtat();
     const float x = X_PANNEAU + 16.0f;
 
-    // --- Identite et etat ---------------------------------------------------
+    dessinerBandeauDrones(cible);
+
+    // --- Identite, role et etat du drone selectionne ------------------------
     dessinerCarteFond(cible, {{X_PANNEAU, 64.0f}, {LARGEUR_PANNEAU, 92.0f}});
+    sf::RectangleShape lisere({4.0f, 92.0f});
+    lisere.setPosition({X_PANNEAU, 64.0f});
+    lisere.setFillColor(couleurIdentite(indice));
+    cible.draw(lisere);
     ecrire(cible, drone.getNom(), {x, 70.0f}, 24, TEXTE_PRINCIPAL, true);
+    // Le role commence juste apres le nom, quelle que soit sa longueur.
+    const float largeurNom = sf::Text(policeGras, utf8(drone.getNom()), 24).getLocalBounds().size.x;
+    ecrire(cible, agent.getRole(), {x + largeurNom + 16.0f, 80.0f}, 13,
+           melanger(couleurIdentite(indice), sf::Color::White, 0.35f));
     ecrire(cible, drone.getIdentifiant() + " · " + drone.getModele(), {x, 104.0f}, 15, TEXTE_SECONDAIRE);
 
     // Badge d'etat : flash a chaque changement d'etat.
@@ -869,8 +1192,18 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
                                       : formater("Montée : %.0f / %.0f m", drone.getAltitude(), Drone::ALTITUDE_SECURITE);
         break;
     case EtatDrone::EnMission:
-        detail = simulation.getProgressionObservation() >= 0.0f ? "Observation de la zone…"
-                                                               : "Vol vers la zone agricole";
+        if (agent.estCoordinateur())
+            detail = drone.getCase() == simulation.getCarte().getPointRelais()
+                         ? "Coordination de l'équipe · poste relais"
+                         : "Vol vers le point relais";
+        else if (const auto& tache = agent.getTacheCourante())
+            detail = (simulation.getProgressionObservation() >= 0.0f ? "" : "Vol · ")
+                     + libelleTache(*tache)
+                     + (simulation.getProgressionObservation() >= 0.0f ? "…" : "");
+        else if (agent.estEnVeille())
+            detail = "Veille : toutes les tâches sont à jour";
+        else
+            detail = "En attente d'une tâche";
         break;
     case EtatDrone::Retour:
         detail = formater("Retour : %.0f case(s) restante(s)",
@@ -883,10 +1216,16 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
                                               : "Posé · T = récupération logicielle";
         break;
     }
+    if (drone.estEnAttente())
+        detail = "En attente : un autre drone occupe la case suivante";
+    if (agent.estEnAttenteReseau())
+        detail = formater("Connexion perdue · attente du réseau (%.0f s)",
+                          std::max(0.0, static_cast<double>(AgentDrone::ATTENTE_RECONNEXION
+                                                            - (simulation.getTemps() - agent.getDebutAttenteReseau()))));
     ecrire(cible, detail, {x, 128.0f}, 14, couleur);
 
     // --- Telemetrie ---------------------------------------------------------
-    dessinerCarteFond(cible, {{X_PANNEAU, 164.0f}, {LARGEUR_PANNEAU, 120.0f}});
+    dessinerCarteFond(cible, {{X_PANNEAU, 164.0f}, {LARGEUR_PANNEAU, 148.0f}});
     const float batterie = drone.getBatterie();
     ecrire(cible, "Batterie", {x, 172.0f}, 14, TEXTE_SECONDAIRE);
 
@@ -928,16 +1267,51 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
     ecrire(cible, formater("Position  x = %.0f m   y = %.0f m", p.x * 10.0, p.y * 10.0) + "   (case "
                       + std::to_string(drone.getPositionX()) + ", " + std::to_string(drone.getPositionY()) + ")",
            {x, 252.0f}, 15, TEXTE_PRINCIPAL);
-    ecrire(cible, "Zones observées  " + std::to_string(simulation.getObservations().size()) + " / "
-                      + std::to_string(simulation.getNombreZones()),
+    // TD7 : taches de l'equipe realisees il y a moins du delai de surveillance.
+    int tachesAJour = 0;
+    for (const Tache& tache : simulation.getTaches())
+        if (tache.derniereRealisation >= 0.0f
+            && simulation.getTemps() - tache.derniereRealisation < Simulation::DELAI_REOBSERVATION)
+            ++tachesAJour;
+    ecrire(cible, "Tâches à jour  " + std::to_string(tachesAJour) + " / "
+                      + std::to_string(simulation.getTaches().size()),
            {x + 380.0f, 252.0f}, 15, TEXTE_PRINCIPAL);
 
+    // --- Capteurs (TD5) : dernieres mesures recues par la centrale ----------
+    ecrire(cible, "Capteurs", {x, 282.0f}, 14, TEXTE_SECONDAIRE, true);
+    float xCapteur = x + 85.0f;
+    for (const Mesure& mesure : simulation.getCapteurs().getMesures())
+    {
+        const bool chaud = mesure.valide && mesure.unite == "°C"
+                           && mesure.valeur >= Simulation::SEUIL_TEMPERATURE - 5.0;
+        sf::CircleShape voyant(5.0f);
+        voyant.setOrigin({5.0f, 5.0f});
+        voyant.setPosition({xCapteur, 292.0f});
+        voyant.setFillColor(!mesure.valide ? sf::Color(220, 65, 65)
+                                           : (chaud ? sf::Color(230, 170, 60) : sf::Color(70, 190, 110)));
+        cible.draw(voyant);
+
+        const std::string nom = mesure.nom == "Temperature" ? "Température" : mesure.nom;
+        const std::string texte = mesure.valide ? nom + "  " + formater("%.1f ", mesure.valeur) + mesure.unite
+                                                : nom + "  PANNE";
+        sf::Color couleurTexte = TEXTE_PRINCIPAL;
+        if (!mesure.valide)
+            couleurTexte = std::sin(temps * 8.0f) < 0.0f ? sf::Color(240, 110, 100) : sf::Color(200, 80, 75);
+        ecrire(cible, texte, {xCapteur + 12.0f, 282.0f}, 15, couleurTexte, !mesure.valide);
+        xCapteur += 225.0f;
+    }
+
     // --- Vue laterale (V1) --------------------------------------------------
-    dessinerVueLaterale(cible, {{X_PANNEAU, 292.0f}, {LARGEUR_PANNEAU, 200.0f}});
+    dessinerVueLaterale(cible, {{X_PANNEAU, 320.0f}, {LARGEUR_PANNEAU, 172.0f}});
 
     // --- Journal ------------------------------------------------------------
     dessinerCarteFond(cible, {{X_PANNEAU, 500.0f}, {LARGEUR_PANNEAU, 116.0f}});
     ecrire(cible, "Journal", {x, 504.0f}, 14, TEXTE_SECONDAIRE, true);
+    // TD7 : qui coordonne l'equipe en ce moment.
+    const std::string coordinateur = simulation.getCoordinateur();
+    const bool parDelta = coordinateur != IDENTIFIANT_BASE;
+    ecrire(cible, std::string("Coordinateur : ") + (parDelta ? "Delta" : "la base"),
+           {x + 380.0f, 505.0f}, 13, parDelta ? couleurIdentite(3) : TEXTE_SECONDAIRE, true);
     float yJournal = 524.0f;
     const auto& journal = simulation.getJournal();
     const std::size_t debut = journal.size() > 5 ? journal.size() - 5 : 0;
@@ -946,7 +1320,11 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
         const bool dernier = i + 1 == journal.size();
         const bool refus = journal[i].find("Refuse") != std::string::npos;
         sf::Color c = refus ? sf::Color(240, 140, 120) : (dernier ? TEXTE_PRINCIPAL : TEXTE_SECONDAIRE);
-        ecrire(cible, journal[i], {x, yJournal}, 13, c);
+        // Ligne trop longue (quatre drones, messages detailles) : on la coupe.
+        std::string ligne = journal[i];
+        if (ligne.size() > 84)
+            ligne = ligne.substr(0, 81) + "...";
+        ecrire(cible, ligne, {x, yJournal}, 13, c);
         yJournal += 17.0f;
     }
 
@@ -954,9 +1332,9 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
     dessinerCarteFond(cible, {{X_PANNEAU, 624.0f}, {LARGEUR_PANNEAU, 80.0f}});
     ecrire(cible, "D démarrer   X arrêter / annuler   P préparer   ESPACE décoller / atterrir   L atterrir",
            {x, 630.0f}, 13, TEXTE_SECONDAIRE);
-    ecrire(cible, "Flèches : déplacer (N, S, E, O)   M mission agricole   R retour base   C recharger",
+    ecrire(cible, "TAB / 1-4 choisir   Flèches déplacer   M mission   J équipe   R retour   C recharger",
            {x, 652.0f}, 13, TEXTE_SECONDAIRE);
-    ecrire(cible, "F simuler un défaut   T récupération logicielle   ÉCHAP quitter",
+    ecrire(cible, "F défaut   T récupération   K capteur   N panne réseau   E demander statut   ÉCHAP quitter",
            {x, 674.0f}, 13, TEXTE_SECONDAIRE);
 }
 
@@ -972,7 +1350,8 @@ void InterfaceSFML::dessinerVueLaterale(sf::RenderTarget& cible, sf::FloatRect z
     const float sol = zone.position.y + zone.size.y - 46.0f;
     const sf::Vector2f centre{zone.position.x + 170.0f, sol};
     const float echelle = 0.30f;
-    const float pixelsParMetre = 3.4f;
+    // L'echelle 0..40 m occupe toute la hauteur disponible sous le titre.
+    const float pixelsParMetre = (zone.size.y - 46.0f - 30.0f) / 40.0f;
 
     sf::Transform scene;
     scene.translate(centre).scale({echelle, echelle});
@@ -988,7 +1367,9 @@ void InterfaceSFML::dessinerVueLaterale(sf::RenderTarget& cible, sf::FloatRect z
 
     sf::Transform transformDrone;
     transformDrone.translate(centre + sf::Vector2f(0.0f, -altitude * pixelsParMetre)).scale({echelle, echelle});
-    dessinerQuadricoptere(cible, sf::RenderStates(transformDrone), angleHelices, vitesseHelices, couleurVoyant());
+    const std::size_t indice = simulation.getIndiceSelection();
+    dessinerQuadricoptere(cible, sf::RenderStates(transformDrone), angleHelices[indice], vitesseHelices[indice],
+                          couleurVoyant(drone), couleurIdentite(indice));
 
     // Echelle d'altitude graduee.
     const float xEchelle = zone.position.x + 330.0f;
@@ -1022,7 +1403,7 @@ void InterfaceSFML::dessinerVueLaterale(sf::RenderTarget& cible, sf::FloatRect z
            {xInfo, zone.position.y + 88.0f}, 15, TEXTE_SECONDAIRE);
     ecrire(cible, formater("sécurité %.0f m", Drone::ALTITUDE_SECURITE),
            {xInfo, zone.position.y + 112.0f}, 13, avecAlpha(JAUNE_BASE, 0.9f));
-    ecrire(cible, formater("hélices %.0f %%", vitesseHelices * 100.0f),
+    ecrire(cible, formater("hélices %.0f %%", vitesseHelices[indice] * 100.0f),
            {xInfo, zone.position.y + 134.0f}, 13, TEXTE_SECONDAIRE);
 }
 
@@ -1097,6 +1478,38 @@ int InterfaceSFML::capturer(const std::string& dossier)
          [&] { photo("12_defaut_au_sol"); simulation.recupererDrone(); photo("13_recuperation_logicielle"); }},
     });
 
+    // Fin du scenario (TD7) : touche J, l'equipe decolle et s'organise seule.
+    std::size_t realisationsAvant = 0;
+    scenario.insert(scenario.end(), {
+        {[&] { return simulation.getTemps() - simulation.getInstantRecuperation() > 3.5f; },
+         [&] {
+             realisationsAvant = simulation.getHistorique().size();
+             simulation.lancerScenarioEquipe();
+             simulation.selectionner(3);   // Delta selectionne pour la photo
+         }},
+        {[&] { return simulation.getHistorique().size() >= realisationsAvant + 4
+                      && simulation.getCoordinateur() != IDENTIFIANT_BASE; },
+         [&] { photo("14_equipe_td7"); simulation.selectionner(0); simulation.demanderStatut(); }},
+        // TD6 : panne du reseau, puis procedure de securite.
+        {[&] { return simulation.getTemps() - simulation.getInstantRecuperation() > 40.0f; },
+         [&] { simulation.basculerReseau(); }},
+        {[&] { return simulation.getAgent(0).estEnAttenteReseau(); },
+         [&] { photo("16_connexion_perdue"); }},
+        {[&] { return simulation.getTemps() - simulation.getAgent(0).getDebutAttenteReseau() > 2.0f; },
+         [&] { simulation.basculerReseau(); }},
+        // TD7 : Gamma rentre, ses taches sont redistribuees.
+        {[&] { return !simulation.getAgent(0).estEnAttenteReseau()
+                      && simulation.getAgent(2).getTacheCourante().has_value(); },
+         [&] { simulation.selectionner(2); simulation.demanderRetour(); }},
+        {[&] {
+             for (const std::string& ligne : simulation.getJournal())
+                 if (ligne.find("reorganisation") != std::string::npos)
+                     return true;
+             return false;
+         },
+         [&] { photo("17_reorganisation"); }},
+    });
+
     // Photos declenchees au bon moment, independamment des etapes.
     std::vector<std::pair<std::function<bool()>, std::string>> photos = {
         {[&] { return drone.getAltitude() > 3.0f; }, "01_decollage_3m"},
@@ -1115,6 +1528,14 @@ int InterfaceSFML::capturer(const std::string& dossier)
         {[&] { return simulation.getProgressionObservation() > 0.5f; }, "10_observation"},
         {[&] { return drone.getEtat() == EtatDrone::Defaut && drone.getAltitude() < 18.0f; },
          "11_descente_urgence"},
+        {[&] {
+             for (const Transmission& t : simulation.getReseau().getTransmissions())
+                 if (t.message.type == TypeMessage::Alerte && t.statut == Transmission::Statut::EnCours
+                     && simulation.getTemps() - t.depart > 0.15f)
+                     return true;
+             return false;
+         },
+         "15_alerte_diffusee"},
     };
     std::vector<bool> photoPrise(photos.size(), false);
 
