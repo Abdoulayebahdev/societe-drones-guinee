@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -25,6 +27,7 @@
 #include "Drone.hpp"
 #include "ICapteur.hpp"
 #include "Message.hpp"
+#include "PlateformeCentrale.hpp"
 #include "Reseau.hpp"
 #include "Simulation.hpp"
 
@@ -1066,6 +1069,121 @@ void testAEtoileContreBFS()
     VERIFIER(sim.getAlgorithme() == Algorithme::BFS, "touche A : retour au BFS");
 }
 
+// -----------------------------------------------------------------------------
+// TD9 : plateforme centrale, base de donnees, tableau de bord
+// -----------------------------------------------------------------------------
+void testPlateformeTables()
+{
+    std::cout << "- TD9 : tables Drone, Mission, Rapport\n";
+    PlateformeCentrale p;
+    p.enregistrerDrone("D001", "Alpha", "AgriScan X4");
+    p.enregistrerDrone("D001", "Alpha", "AgriScan X4");   // deja enregistre
+    p.enregistrerDrone("D002", "Beta", "CartoMap M2");
+    VERIFIER(p.getNombreDrones() == 2, "deux drones enregistres (pas de doublon)");
+
+    p.mettreAJourDrone("D001", EtatDrone::EnMission, 80.0f, true);
+    VERIFIER(p.getNombreDisponibles() == 1 && p.trouverDrone("D001")->batterie == 80.0f,
+             "etat, batterie et disponibilite mis a jour");
+
+    Tache t;
+    t.identifiant = 1;
+    t.zone = {5, 4};
+    const std::string m1 = p.affecterMission(t, "D001", 10.0f);
+    const std::string m2 = p.affecterMission(t, "D002", 12.0f);
+    VERIFIER(m1 == "M001" && m2 == "M002", "missions numerotees M001, M002");
+    VERIFIER(p.getNombreMissions(StatutMission::EnCours) == 2, "deux missions en cours");
+
+    p.terminerMission(m1, 20.0f);
+    p.abandonnerMission(m2, 21.0f);
+    p.abandonnerMission(m1, 22.0f);   // deja terminee : sans effet
+    VERIFIER(p.getNombreMissions(StatutMission::Terminee) == 1
+                 && p.getNombreMissions(StatutMission::Abandonnee) == 1,
+             "statuts termine / abandonne");
+
+    Message rapport;
+    rapport.emetteur = "D001";
+    rapport.destinataire = IDENTIFIANT_BASE;
+    rapport.type = TypeMessage::Information;
+    rapport.contenu = PlateformeCentrale::contenuRapport(m1, "zone (5, 4) : ANOMALIE");
+    VERIFIER(p.recevoirRapport(rapport, 20.5f), "rapport de mission enregistre");
+    Message annonce = rapport;
+    annonce.contenu = "Je commence l'observation";
+    VERIFIER(!p.recevoirRapport(annonce, 21.0f), "une annonce n'est pas un rapport");
+    VERIFIER(p.getRapports().size() == 1 && p.getRapports()[0].mission == "M001"
+                 && p.getRapports()[0].drone == "D001",
+             "le rapport indique le drone et la mission concernes");
+    VERIFIER(p.getNombreAlertes() == 1 && p.getAlertes()[0].type == TypeAlerte::Anomalie,
+             "une anomalie dans un rapport declenche une alerte");
+
+    // Analyse : 2 anomalies sur la meme zone -> zone a surveiller.
+    const std::string m3 = p.affecterMission(t, "D001", 30.0f);
+    rapport.contenu = PlateformeCentrale::contenuRapport(m3, "zone (5, 4) : ANOMALIE");
+    p.recevoirRapport(rapport, 35.0f);
+    VERIFIER((p.getTauxAnomalies() == 1.0 && p.getZonesASurveiller().size() == 1
+              && p.getZonesASurveiller()[0] == Case{5, 4}),
+             "analyse : taux d'anomalies et zone a surveiller");
+
+    // Base de donnees : export CSV.
+    std::string erreur;
+    const std::string dossier = "donnees_test";
+    VERIFIER(p.exporterCSV(dossier, erreur), "export CSV reussi");
+    std::ifstream missions(dossier + "/missions.csv");
+    std::string entete, ligne;
+    std::getline(missions, entete);
+    std::getline(missions, ligne);
+    VERIFIER(entete == "identifiant;type;zone;date;statut;drone;date_fin"
+                 && ligne.rfind("M001;observation;", 0) == 0,
+             "missions.csv : en-tete et premiere mission");
+    missions.close();
+    std::filesystem::remove_all(dossier);
+}
+
+void testPlateformeEnSimulation()
+{
+    std::cout << "- TD9 : la plateforme supervise la societe de drones\n";
+    Simulation sim;
+    const PlateformeCentrale& p = sim.getPlateforme();
+    VERIFIER(p.getNombreDrones() == 4, "les quatre drones sont enregistres");
+
+    sim.lancerScenarioEquipe();
+    avancerSimulation(sim, 40.0f);
+    VERIFIER(p.getNombreMissions(StatutMission::Terminee) > 0
+                 && p.getNombreMissions(StatutMission::EnCours) > 0,
+             "missions affectees, en cours et terminees");
+    VERIFIER(p.getRapports().size() > 0 && p.getRapports().size()
+                                                <= static_cast<std::size_t>(p.getNombreMissions(StatutMission::Terminee)),
+             "rapports recus pour les missions terminees");
+    bool coherents = true;
+    for (const FicheRapport& r : p.getRapports())
+        for (const FicheMission& m : p.getMissions())
+            if (m.identifiant == r.mission)
+                coherents = coherents && m.drone == r.drone && m.statut == StatutMission::Terminee;
+    VERIFIER(coherents, "chaque rapport vient du drone de sa mission, terminee");
+    bool missionsUniques = true;
+    for (const Tache& t : sim.getTaches())
+        missionsUniques = missionsUniques && (t.agentAttribue.empty() == t.mission.empty());
+    VERIFIER(missionsUniques, "chaque tache attribuee a sa mission en cours");
+
+    // Panne du reseau : les rapports n'arrivent plus, une alerte est levee.
+    sim.basculerReseau();
+    const std::size_t rapportsAvant = p.getRapports().size();
+    avancerSimulation(sim, 2.5f);
+    VERIFIER(p.getRapports().size() == rapportsAvant, "reseau en panne : aucun rapport recu");
+    bool alerteReseau = false;
+    for (const Alerte& a : p.getAlertes())
+        alerteReseau = alerteReseau || a.type == TypeAlerte::PanneReseau;
+    VERIFIER(alerteReseau, "la panne du reseau est une alerte");
+    avancerSimulation(sim, AgentDrone::DELAI_CONNEXION + 1.0f);
+    bool alerteConnexion = false;
+    for (const Alerte& a : p.getAlertes())
+        alerteConnexion = alerteConnexion || a.type == TypeAlerte::ConnexionPerdue;
+    VERIFIER(alerteConnexion, "connexion perdue signalee a la plateforme");
+    VERIFIER(p.getNombreMissions(StatutMission::Abandonnee) > 0,
+             "missions des drones sans liaison : abandonnees");
+    VERIFIER(p.getHistorique().size() > Simulation::TAILLE_JOURNAL,
+             "l'historique garde toutes les operations");
+}
+
 } // namespace
 
 int main()
@@ -1098,6 +1216,8 @@ int main()
     testReorganisation();
     testBaseCoordonne();
     testAEtoileContreBFS();
+    testPlateformeTables();
+    testPlateformeEnSimulation();
 
     std::cout << "\nResultat : " << nbReussites << " reussite(s), "
               << nbEchecs << " echec(s)\n";

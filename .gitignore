@@ -12,3 +12,6 @@ cmake-build-*/
 # Fichiers d'editeur
 .vscode/
 *.swp
+
+# Exports CSV de la plateforme (TD9), regeneres avec la touche S
+donnees/

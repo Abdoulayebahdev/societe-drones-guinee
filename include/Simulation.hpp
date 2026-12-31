@@ -42,6 +42,7 @@
 #include "CentraleCapteurs.hpp"
 #include "Drone.hpp"
 #include "Message.hpp"
+#include "PlateformeCentrale.hpp"
 #include "Reseau.hpp"
 #include "Tache.hpp"
 
@@ -111,7 +112,14 @@ public:
     bool demanderStatut();
     void basculerReseau();   // panne / retablissement du reseau
     const Reseau& getReseau() const { return reseau; }
-    int getRapportsRecus() const { return rapportsRecus; }
+    int getRapportsRecus() const { return static_cast<int>(plateforme.getRapports().size()); }
+
+    // --- Plateforme centrale (TD9) ------------------------------------------
+    const PlateformeCentrale& getPlateforme() const { return plateforme; }
+    // Touche S, sauvegarde periodique et a la fermeture. "annoncer" : une
+    // ligne au journal en cas de succes (un echec est toujours signale).
+    bool exporterDonnees(const std::string& dossier = "donnees", bool annoncer = true);
+    bool estDisponible(const AgentDrone& agent) const;   // peut recevoir une mission
     bool connexionPerdue(std::size_t indice) const { return agents.at(indice)->connexionPerdue(temps); }
 
     // --- Equipe et taches (TD7) ---------------------------------------------
@@ -196,7 +204,7 @@ private:
     Algorithme algorithme = Algorithme::BFS;
     Reseau reseau;
     float derniereBalise = -PERIODE_BALISE;
-    int rapportsRecus = 0;
+    PlateformeCentrale plateforme;   // la base : tables, rapports, alertes (TD9)
     std::vector<DemandeEnCours> demandes;
     std::vector<std::unique_ptr<AgentDrone>> agents;
     std::size_t selection = 0;

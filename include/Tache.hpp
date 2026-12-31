@@ -29,6 +29,7 @@ struct Tache
     Case zone;
     float derniereRealisation = -1.0f;   // -1 : jamais realisee
     std::string agentAttribue;           // identifiant du drone, vide si libre
+    std::string mission;                 // TD9 : mission enregistree ("M012"), vide si libre
 };
 
 // Trace d'une tache accomplie (historique, rapports).

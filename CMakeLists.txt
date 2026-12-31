@@ -54,6 +54,7 @@ add_library(DroneCore STATIC
     src/CapteurTemperature.cpp
     src/CentraleCapteurs.cpp
     src/Tache.cpp
+    src/PlateformeCentrale.cpp
 )
 target_include_directories(DroneCore PUBLIC include)
 activer_avertissements(DroneCore)

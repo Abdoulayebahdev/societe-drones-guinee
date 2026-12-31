@@ -367,6 +367,11 @@ int InterfaceSFML::executer()
     fenetre.setFramerateLimit(60);
     fenetre.setKeyRepeatEnabled(false);
 
+    // TD9 : la plateforme enregistre sa base de donnees toute seule,
+    // regulierement pendant la simulation et a la fermeture.
+    constexpr float PERIODE_SAUVEGARDE = 30.0f;   // s
+    float derniereSauvegarde = 0.0f;
+
     sf::Clock horloge;
     while (fenetre.isOpen())
     {
@@ -390,9 +395,19 @@ int InterfaceSFML::executer()
             gererTouchesMaintenues();
         avancer(deltaTemps);
 
+        if (simulation.getTemps() - derniereSauvegarde >= PERIODE_SAUVEGARDE)
+        {
+            derniereSauvegarde = simulation.getTemps();
+            simulation.exporterDonnees("donnees", false);   // discret : pas de ligne au journal
+        }
+
         dessiner(fenetre);
         fenetre.display();
     }
+
+    // Sauvegarde finale : rien n'est perdu en quittant.
+    if (simulation.exporterDonnees("donnees", false))
+        std::cout << "Donnees de la plateforme enregistrees dans le dossier donnees/" << std::endl;
     return 0;
 }
 
@@ -457,6 +472,8 @@ void InterfaceSFML::traiterTouche(sf::Keyboard::Key touche)
     case Key::E: simulation.demanderStatut(); break;
     case Key::J: simulation.lancerScenarioEquipe(); break;
     case Key::A: simulation.basculerAlgorithme(); break;
+    case Key::V: vuePlateforme = !vuePlateforme; break;
+    case Key::S: simulation.exporterDonnees(); break;
     case Key::Tab: simulation.selectionnerSuivant(); break;
     case Key::Num1: case Key::Numpad1: simulation.selectionner(0); break;
     case Key::Num2: case Key::Numpad2: simulation.selectionner(1); break;
@@ -1154,6 +1171,12 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
     const float x = X_PANNEAU + 16.0f;
 
     dessinerBandeauDrones(cible);
+    if (vuePlateforme)
+    {
+        dessinerTableauDeBord(cible);
+        dessinerCommandes(cible);
+        return;
+    }
 
     // --- Identite, role et etat du drone selectionne ------------------------
     dessinerCarteFond(cible, {{X_PANNEAU, 64.0f}, {LARGEUR_PANNEAU, 92.0f}});
@@ -1350,9 +1373,187 @@ void InterfaceSFML::dessinerPanneau(sf::RenderTarget& cible)
         yJournal += 17.0f;
     }
 
-    // --- Commandes ----------------------------------------------------------
+    dessinerCommandes(cible);
+}
+
+// =============================================================================
+//  TD9 : tableau de bord de la plateforme centrale
+// =============================================================================
+namespace
+{
+// Couleurs d'etat (reservees : jamais utilisees pour identifier un drone),
+// toujours accompagnees d'un texte.
+const sf::Color ETAT_BON(70, 190, 110);
+const sf::Color ETAT_ATTENTION(230, 170, 60);
+const sf::Color ETAT_CRITIQUE(225, 75, 70);
+
+bool alerteCritique(TypeAlerte type)
+{
+    return type == TypeAlerte::Defaut || type == TypeAlerte::PanneReseau
+           || type == TypeAlerte::CapteurEnPanne || type == TypeAlerte::ConnexionPerdue;
+}
+
+std::string accentuerAlerte(TypeAlerte type)
+{
+    switch (type)
+    {
+    case TypeAlerte::Defaut:      return "Défaut";
+    case TypeAlerte::PanneReseau: return "Panne réseau";
+    default:                      return nomAlerte(type);
+    }
+}
+
+std::string couper(const std::string& texte, std::size_t longueur)
+{
+    return texte.size() > longueur ? texte.substr(0, longueur - 3) + "..." : texte;
+}
+} // namespace
+
+void InterfaceSFML::dessinerTableauDeBord(sf::RenderTarget& cible)
+{
+    const PlateformeCentrale& p = simulation.getPlateforme();
+    const float x = X_PANNEAU + 16.0f;
+    auto nomDrone = [&p](const std::string& identifiant) {
+        const FicheDrone* fiche = p.trouverDrone(identifiant);
+        return fiche ? fiche->nom : identifiant;
+    };
+
+    // --- Titre ----------------------------------------------------------------
+    dessinerCarteFond(cible, {{X_PANNEAU, 64.0f}, {LARGEUR_PANNEAU, 40.0f}});
+    ecrire(cible, "PLATEFORME CENTRALE · tableau de bord", {x, 72.0f}, 17, TEXTE_PRINCIPAL, true);
+    ecrire(cible, "V : retour au pilotage", {X_PANNEAU + LARGEUR_PANNEAU - 160.0f, 76.0f}, 12,
+           TEXTE_SECONDAIRE);
+
+    // --- Indicateurs : cinq tuiles de chiffres ------------------------------
+    struct Tuile
+    {
+        int valeur;
+        const char* libelle;
+        bool alerte;
+    };
+    const Tuile tuiles[] = {
+        {p.getNombreDrones(), "Drones\nenregistrés", false},
+        {p.getNombreDisponibles(), "Drones\ndisponibles", false},
+        {p.getNombreMissions(StatutMission::EnCours), "Missions\nen cours", false},
+        {p.getNombreMissions(StatutMission::Terminee), "Missions\nterminées", false},
+        {p.getNombreAlertes(), "Alertes\n(total)", true},
+    };
+    const float ecart = 8.0f;
+    const float largeurTuile = (LARGEUR_PANNEAU - 4.0f * ecart) / 5.0f;
+    for (std::size_t i = 0; i < 5; ++i)
+    {
+        const sf::Vector2f coin{X_PANNEAU + i * (largeurTuile + ecart), 112.0f};
+        dessinerCarteFond(cible, {coin, {largeurTuile, 78.0f}});
+        if (tuiles[i].alerte && tuiles[i].valeur > 0)
+        {
+            sf::RectangleShape bande({largeurTuile, 3.0f});
+            bande.setPosition(coin);
+            bande.setFillColor(ETAT_ATTENTION);
+            cible.draw(bande);
+        }
+        ecrire(cible, std::to_string(tuiles[i].valeur), coin + sf::Vector2f(12.0f, 6.0f), 28,
+               TEXTE_PRINCIPAL, true);
+        ecrire(cible, tuiles[i].libelle, coin + sf::Vector2f(12.0f, 42.0f), 12, TEXTE_SECONDAIRE);
+    }
+
+    // --- Niveaux de batterie ------------------------------------------------
+    dessinerCarteFond(cible, {{X_PANNEAU, 198.0f}, {LARGEUR_PANNEAU, 118.0f}});
+    ecrire(cible, "Niveaux de batterie", {x, 203.0f}, 14, TEXTE_SECONDAIRE, true);
+    const float xBarre = x + 80.0f;
+    const float largeurBarre = 290.0f;
+    float y = 228.0f;
+    for (const FicheDrone& d : p.getDrones())
+    {
+        ecrire(cible, d.nom, {x, y - 3.0f}, 14, TEXTE_PRINCIPAL, true);
+        sf::RectangleShape fond({largeurBarre, 10.0f});
+        fond.setPosition({xBarre, y + 2.0f});
+        fond.setFillColor(sf::Color(55, 62, 74));
+        cible.draw(fond);
+        const sf::Color couleur = d.batterie > 50.0f ? ETAT_BON
+                                  : (d.batterie > Drone::SEUIL_BATTERIE_FAIBLE ? ETAT_ATTENTION : ETAT_CRITIQUE);
+        sf::RectangleShape niveau({largeurBarre * borner(d.batterie, 0.0f, 100.0f) / 100.0f, 10.0f});
+        niveau.setPosition({xBarre, y + 2.0f});
+        niveau.setFillColor(couleur);
+        cible.draw(niveau);
+        // Repere du seuil de batterie faible.
+        sf::RectangleShape seuil({2.0f, 16.0f});
+        seuil.setPosition({xBarre + largeurBarre * Drone::SEUIL_BATTERIE_FAIBLE / 100.0f - 1.0f, y - 1.0f});
+        seuil.setFillColor(TEXTE_SECONDAIRE);
+        cible.draw(seuil);
+
+        ecrire(cible, formater("%.0f %%", d.batterie), {xBarre + largeurBarre + 10.0f, y - 3.0f}, 14,
+               TEXTE_PRINCIPAL, true);
+        ecrire(cible, libelleEtat(d.etat) + (d.disponible ? " · disponible" : ""),
+               {xBarre + largeurBarre + 62.0f, y - 1.0f}, 12, TEXTE_SECONDAIRE);
+        y += 21.0f;
+    }
+
+    // --- Alertes (situations anormales) -------------------------------------
+    dessinerCarteFond(cible, {{X_PANNEAU, 324.0f}, {LARGEUR_PANNEAU, 128.0f}});
+    ecrire(cible, "Alertes récentes", {x, 329.0f}, 14, TEXTE_SECONDAIRE, true);
+    const auto& alertes = p.getAlertes();
+    if (alertes.empty())
+        ecrire(cible, "Aucune situation anormale.", {x, 354.0f}, 13, TEXTE_SECONDAIRE);
+    y = 352.0f;
+    for (std::size_t n = 0; n < 5 && n < alertes.size(); ++n)
+    {
+        const Alerte& a = alertes[alertes.size() - 1 - n];   // la plus recente d'abord
+        const sf::Color couleur = alerteCritique(a.type) ? ETAT_CRITIQUE : ETAT_ATTENTION;
+        // Icone : pastille avec "!" (la couleur n'est jamais seule).
+        sf::CircleShape icone(7.0f);
+        icone.setOrigin({7.0f, 7.0f});
+        icone.setPosition({x + 7.0f, y + 9.0f});
+        icone.setFillColor(couleur);
+        cible.draw(icone);
+        ecrire(cible, "!", {x + 7.0f, y + 8.0f}, 12, sf::Color::White, true, true);
+        ecrire(cible, "[" + texteDate(a.date) + "]  " + accentuerAlerte(a.type), {x + 22.0f, y}, 13,
+               TEXTE_PRINCIPAL, true);
+        const std::string qui = a.drone.empty() ? "système" : nomDrone(a.drone);
+        ecrire(cible, couper(qui + " · " + a.description, 52), {x + 200.0f, y + 1.0f}, 12, TEXTE_SECONDAIRE);
+        y += 19.0f;
+    }
+
+    // --- Rapports recus -------------------------------------------------------
+    dessinerCarteFond(cible, {{X_PANNEAU, 460.0f}, {LARGEUR_PANNEAU, 100.0f}});
+    const auto& rapports = p.getRapports();
+    ecrire(cible, "Derniers rapports reçus (" + std::to_string(rapports.size()) + ")", {x, 465.0f}, 14,
+           TEXTE_SECONDAIRE, true);
+    if (rapports.empty())
+        ecrire(cible, "Aucun rapport : lancez une mission (M ou J).", {x, 490.0f}, 13, TEXTE_SECONDAIRE);
+    y = 488.0f;
+    for (std::size_t n = 0; n < 4 && n < rapports.size(); ++n)
+    {
+        const FicheRapport& r = rapports[rapports.size() - 1 - n];
+        const bool anomalie = r.resultat.find("ANOMALIE") != std::string::npos;
+        ecrire(cible, "[" + texteDate(r.dateTransmission) + "]  " + r.mission + " · " + nomDrone(r.drone),
+               {x, y}, 13, TEXTE_PRINCIPAL);
+        ecrire(cible, couper(r.resultat, 48), {x + 190.0f, y}, 13,
+               anomalie ? sf::Color(240, 150, 90) : TEXTE_SECONDAIRE, anomalie);
+        y += 17.0f;
+    }
+
+    // --- Module d'analyse -----------------------------------------------------
+    dessinerCarteFond(cible, {{X_PANNEAU, 568.0f}, {LARGEUR_PANNEAU, 48.0f}});
+    std::string zones;
+    for (const Case& c : p.getZonesASurveiller())
+        zones += " (" + std::to_string(c.x) + ", " + std::to_string(c.y) + ")";
+    ecrire(cible,
+           formater("Analyse : %.0f %% d'anomalies (%.0f / %.0f observations)", p.getTauxAnomalies() * 100.0,
+                    p.getNombreAnomalies(), p.getNombreObservations())
+               + "   ·   Zones à surveiller :" + (zones.empty() ? " aucune" : zones),
+           {x, 573.0f}, 13, TEXTE_PRINCIPAL);
+    ecrire(cible,
+           "Base de données : " + std::to_string(p.getMissions().size()) + " missions, "
+               + std::to_string(p.getHistorique().size())
+               + " opérations · sauvegarde auto (30 s et à la fermeture) · S = maintenant",
+           {x, 593.0f}, 12, TEXTE_SECONDAIRE);
+}
+
+void InterfaceSFML::dessinerCommandes(sf::RenderTarget& cible)
+{
+    const float x = X_PANNEAU + 16.0f;
     dessinerCarteFond(cible, {{X_PANNEAU, 624.0f}, {LARGEUR_PANNEAU, 80.0f}});
-    ecrire(cible, "D démarrer   X arrêter / annuler   P préparer   ESPACE décoller / atterrir   L atterrir",
+    ecrire(cible, "D démarrer   X arrêter   P préparer   ESPACE décoller / atterrir   V tableau de bord   S export",
            {x, 630.0f}, 13, TEXTE_SECONDAIRE);
     ecrire(cible, "TAB / 1-4 choisir   Flèches déplacer   M mission   J équipe   R retour   C recharger",
            {x, 652.0f}, 13, TEXTE_SECONDAIRE);
@@ -1529,7 +1730,12 @@ int InterfaceSFML::capturer(const std::string& dossier)
                      return true;
              return false;
          },
-         [&] { photo("17_reorganisation"); }},
+         [&] {
+             photo("17_reorganisation");
+             vuePlateforme = true;   // TD9 : la plateforme centrale
+             photo("18_tableau_de_bord");
+             vuePlateforme = false;
+         }},
     });
 
     // Photos declenchees au bon moment, independamment des etapes.

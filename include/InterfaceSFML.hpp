@@ -46,6 +46,9 @@ private:
     void dessinerBandeauDrones(sf::RenderTarget& cible);
     void dessinerPanneau(sf::RenderTarget& cible);
     void dessinerVueLaterale(sf::RenderTarget& cible, sf::FloatRect zone);
+    // TD9 : tableau de bord de la plateforme centrale (touche V).
+    void dessinerTableauDeBord(sf::RenderTarget& cible);
+    void dessinerCommandes(sf::RenderTarget& cible);
 
     void ecrire(sf::RenderTarget& cible, const std::string& texte, sf::Vector2f position,
                 unsigned taille, sf::Color couleur, bool gras = false,
@@ -68,4 +71,5 @@ private:
     std::size_t selectionAffichee = 0;
     EtatDrone etatAffiche = EtatDrone::Eteint;
     float instantChangementEtat = -10.0f;
+    bool vuePlateforme = false;   // panneau droit : pilotage ou tableau de bord
 };

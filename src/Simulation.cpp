@@ -72,6 +72,8 @@ Simulation::Simulation(unsigned graine)
                                                       EQUIPE[i].modele, EQUIPE[i].role, capacites,
                                                       base, graine + 1 + static_cast<unsigned>(i)));
         reseau.enregistrer(EQUIPE[i].identifiant, {static_cast<float>(base.x), static_cast<float>(base.y)});
+        // TD9 : la plateforme centrale enregistre chaque drone de la societe.
+        plateforme.enregistrerDrone(EQUIPE[i].identifiant, EQUIPE[i].nom, EQUIPE[i].modele);
     }
     journaliser("4 drones poses sur leurs plateformes. Tab : choisir, D : demarrer.");
 }
@@ -121,9 +123,33 @@ void Simulation::mettreAJour(float deltaTemps)
         {
             if (nouveau == EtatDrone::Defaut && agent.getDrone().getBatterie() <= 0.0f)
                 journaliser(agent, "Batterie vide : descente d'urgence automatique.");
+            if (nouveau == EtatDrone::Defaut)
+                plateforme.signalerAlerte(TypeAlerte::Defaut, agent.getIdentifiant(),
+                                          "drone en defaut", temps);
             journaliser(agent, "Etat : " + Drone::nomEtat(ancien) + " -> " + Drone::nomEtat(nouveau));
         }
     }
+
+    // 5) TD9 : la plateforme tient a jour sa table des drones.
+    for (const auto& agent : agents)
+        plateforme.mettreAJourDrone(agent->getIdentifiant(), agent->getDrone().getEtat(),
+                                    agent->getDrone().getBatterie(), estDisponible(*agent));
+}
+
+// TD9 : un drone est disponible s'il peut recevoir une mission maintenant :
+// en vol ou au repos, sans tache, sans panne, liaison et batterie correctes.
+// Le coordinateur en poste n'est pas disponible (il coordonne).
+bool Simulation::estDisponible(const AgentDrone& agent) const
+{
+    const Drone& drone = agent.getDrone();
+    const EtatDrone etat = drone.getEtat();
+    if (etat != EtatDrone::Repos && etat != EtatDrone::EnVol && etat != EtatDrone::EnMission)
+        return false;
+    if (etat == EtatDrone::EnMission && agent.estCoordinateur())
+        return false;
+    return !agent.getTacheCourante() && agent.getCapteurs().getCapteursDefaillants().empty()
+           && !agent.connexionPerdue(temps) && !agent.estEnAttenteReseau()
+           && drone.getBatterie() > Drone::SEUIL_BATTERIE_FAIBLE;
 }
 
 // -----------------------------------------------------------------------------
@@ -221,10 +247,24 @@ float Simulation::getBesoinRetour() const
 void Simulation::appliquerRegles(AgentDrone& agent)
 {
     for (const std::string& nom : agent.nouvellesPannes())
+    {
         journaliser(agent, "Capteur " + nom + " DEFAILLANT : mesure indisponible.");
+        plateforme.signalerAlerte(TypeAlerte::CapteurEnPanne, agent.getIdentifiant(),
+                                  "capteur " + nom + " defaillant", temps);
+    }
 
     const Decision decision =
         agent.decider(besoinRetourDepuis(agent, agent.getDrone().getCase()), temps);
+
+    // TD9 : la plateforme est prevenue des situations anormales.
+    if (decision.type == TypeDecision::Surchauffe)
+        plateforme.signalerAlerte(TypeAlerte::Surchauffe, agent.getIdentifiant(), decision.raison, temps);
+    else if (decision.type == TypeDecision::BatterieFaible)
+        plateforme.signalerAlerte(TypeAlerte::BatterieFaible, agent.getIdentifiant(), decision.raison, temps);
+    else if (decision.type == TypeDecision::ConnexionPerdue && !agent.estEnAttenteReseau())
+        plateforme.signalerAlerte(TypeAlerte::ConnexionPerdue, agent.getIdentifiant(),
+                                  "plus aucun message depuis " + std::to_string(static_cast<int>(AgentDrone::DELAI_CONNEXION)) + " s",
+                                  temps);
 
     // Procedure de securite en cas de perte de connexion (TD6 exercice 3) :
     //  1) mission suspendue, vol stationnaire ;
@@ -300,10 +340,10 @@ void Simulation::communiquer()
 
     reseau.mettreAJour(temps);
 
-    // La base recoit les rapports d'observation (TD8 : transmettre le resultat).
+    // La base (plateforme centrale, TD9) recoit les rapports de mission
+    // (TD8 : transmettre le resultat). Seuls les messages ARRIVES comptent.
     for (const Message& message : reseau.relever(IDENTIFIANT_BASE))
-        if (message.type == TypeMessage::Information)
-            ++rapportsRecus;
+        plateforme.recevoirRapport(message, temps);
 
     // Chaque agent lit sa boite de reception.
     for (const auto& agent : agents)
@@ -385,6 +425,22 @@ void Simulation::basculerReseau()
 {
     reseau.definirDisponible(!reseau.estDisponible());
     journaliser(reseau.estDisponible() ? "RESEAU RETABLI." : "RESEAU EN PANNE : plus aucun message ne passe.");
+    if (!reseau.estDisponible())
+        plateforme.signalerAlerte(TypeAlerte::PanneReseau, "", "plus aucun message ne passe", temps);
+}
+
+// TD9 : la base de donnees de la plateforme, exportee en fichiers CSV.
+bool Simulation::exporterDonnees(const std::string& dossier, bool annoncer)
+{
+    std::string erreur;
+    if (!plateforme.exporterCSV(dossier, erreur))
+    {
+        journaliser("Sauvegarde impossible : " + erreur + ".");
+        return false;
+    }
+    if (annoncer)
+        journaliser("Donnees exportees dans " + dossier + "/ (drones, missions, rapports, alertes, historique).");
+    return true;
 }
 
 // -----------------------------------------------------------------------------
@@ -504,7 +560,12 @@ void Simulation::libererTache(AgentDrone& agent)
 {
     if (const auto& tache = agent.getTacheCourante())
         if (Tache* t = trouverTache(tache->identifiant))
+        {
+            // Mission deja terminee : sans effet ; lieu inaccessible : abandonnee.
+            plateforme.abandonnerMission(t->mission, temps);
             t->agentAttribue.clear();
+            t->mission.clear();
+        }
     agent.annulerTache();
     repartitionDemandee = true;
 }
@@ -531,6 +592,8 @@ void Simulation::synchroniserAttributions()
             == indisponibles.end())
             indisponibles.push_back(tache.agentAttribue);
         tache.agentAttribue.clear();
+        plateforme.abandonnerMission(tache.mission, temps);
+        tache.mission.clear();
         aReorganiser.push_back(tache.identifiant);
         repartitionDemandee = true;
     }
@@ -547,6 +610,8 @@ void Simulation::synchroniserAttributions()
 void Simulation::attribuer(AgentDrone& agent, Tache& tache, const std::vector<Case>& chemin)
 {
     tache.agentAttribue = agent.getIdentifiant();
+    // TD9 : la plateforme enregistre la mission affectee.
+    tache.mission = plateforme.affecterMission(tache, agent.getIdentifiant(), temps);
     agent.attribuerTache(tache);
     agent.getDrone().definirChemin(chemin);
 
@@ -656,6 +721,8 @@ void Simulation::repartirTaches()
             != batterieInsuffisante.end())
         {
             lancerRetour(*agent, "Batterie insuffisante pour la tache suivante : retour anticipe");
+            plateforme.signalerAlerte(TypeAlerte::BatterieFaible, agent->getIdentifiant(),
+                                      "batterie insuffisante pour une nouvelle tache", temps);
         }
         else if (!agent->estEnVeille())
         {
@@ -714,6 +781,12 @@ void Simulation::gererMission(AgentDrone& agent, float deltaTemps)
     if (Tache* t = trouverTache(tache.identifiant))
         t->derniereRealisation = temps;
     historique.push_back({tache.identifiant, tache.type, tache.zone, agent.getIdentifiant(), temps});
+    plateforme.terminerMission(tache.mission, temps);
+    // Rapport de mission : "M012 : resultat", transmis a la base par le reseau.
+    auto envoyerRapport = [&](const std::string& resultat) {
+        agent.envoyer(reseau, IDENTIFIANT_BASE, TypeMessage::Information,
+                      PlateformeCentrale::contenuRapport(tache.mission, resultat), temps);
+    };
 
     if (tache.type == TypeTache::Observation)
     {
@@ -725,8 +798,7 @@ void Simulation::gererMission(AgentDrone& agent, float deltaTemps)
                                + (anomalie ? " : ANOMALIE visuelle detectee." : " : culture saine."));
 
         // Rapport d'observation transmis a la base (TD8 : transmettre le resultat).
-        agent.envoyer(reseau, IDENTIFIANT_BASE, TypeMessage::Information,
-                      "zone " + texteCase(zone) + (anomalie ? " : ANOMALIE" : " : saine"), temps);
+        envoyerRapport("zone " + texteCase(zone) + (anomalie ? " : ANOMALIE" : " : saine"));
         // Situation-problème du TD6 : l'information importante est diffusee
         // a tous les autres drones.
         if (anomalie)
@@ -739,8 +811,7 @@ void Simulation::gererMission(AgentDrone& agent, float deltaTemps)
     else
     {
         journaliser(agent, decrireTache(tache) + " : terminee.");
-        agent.envoyer(reseau, IDENTIFIANT_BASE, TypeMessage::Information,
-                      decrireTache(tache) + " : terminee", temps);
+        envoyerRapport(decrireTache(tache) + " : terminee");
     }
     libererTache(agent);   // l'appel d'offres suivant lui donnera une autre tache
 }
@@ -1119,6 +1190,9 @@ void Simulation::journaliser(const std::string& message)
     journal.push_back(horodatage + message);
     while (journal.size() > TAILLE_JOURNAL)
         journal.pop_front();
+    // TD9 : l'ecran ne garde que les dernieres lignes ; la plateforme garde
+    // l'historique complet des operations.
+    plateforme.journaliserOperation(temps, message);
 }
 
 void Simulation::journaliser(const AgentDrone& agent, const std::string& message)
